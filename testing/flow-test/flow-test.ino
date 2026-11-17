@@ -24,7 +24,7 @@ void loop() {
 
   if (elapsed >= interval) {
     noInterrupts();
-    unsigned int pulses = pulsesCount;
+    unsigned int pulses = pulseCount;
     pulseCount = 0;
     interrupts();
     previousMillis = now;

@@ -1,9 +1,10 @@
 // define pins
-const int flowSensorPin = 19;   // YF-S201 Yellow wire 
-const int rainAnalogPin = 34;  // Rain sensor AO
-const int rainDigitalPin = 23;  // Rain sensor DO
-const int trigPin = 5;         // HC-SR04 Trig
-const int echoPin = 18;        // HC-SR04 Echo
+const int flowSensorPin = 19;   // YF-S201 Yellow wire
+const int rainAnalogPin = 34;   // Rain sensor AO
+const int trigPin = 5;          // HC-SR04 Trig
+const int echoPin = 18;         // HC-SR04 Echo
+
+const int rainThreshold = 2500; // below this = raining
 
 // flow sensor
 volatile unsigned int pulseCount = 0;
@@ -13,11 +14,11 @@ unsigned long previousMillis = 0;
 const unsigned long interval = 1000;  // update every 1 second
 
 // Interrupt Service Routine (runs every time YF-S201 sends a pulse)
-void countPulse() {
+void IRAM_ATTR countPulse() {
   pulseCount++;
 }
 
-// trigger HC-SR04 and return distance in cm
+// trigger HC-SR04 and return distance in cm (-1 if no echo)
 float getDistanceCm() {
   digitalWrite(trigPin, LOW);
   delayMicroseconds(2);
@@ -25,65 +26,56 @@ float getDistanceCm() {
   delayMicroseconds(10);
   digitalWrite(trigPin, LOW);
 
-  // pulseIn with a 30,000 microsecond timeout (~5 meters max) so it never freezes the code
-  long duration = pulseIn(echoPin, HIGH, 30000);
-  Serial.print("Raw duration (us): ");
-  Serial.println(duration);
-
-  delay(100)
-  
+  long duration = pulseIn(echoPin, HIGH, 24000); // ~4 m max
   if (duration == 0) {
     return -1.0; // no echo received
   }
-  
-  // Speed of sound is ~0.0343 cm/microsec; divide by 2 for round-trip
+  // speed of sound ~0.0343 cm/us; divide by 2 for round trip
   return (duration * 0.0343) / 2.0;
 }
 
 void setup() {
   Serial.begin(115200);
 
-  // rain sensor
-  pinMode(rainDigitalPin, INPUT);
-
-  // HC-SR04
+  // HC-SR04 ultrasonic
   pinMode(trigPin, OUTPUT);
   pinMode(echoPin, INPUT);
 
-  // YF-S201
+  // YF-S201 flow
   pinMode(flowSensorPin, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(flowSensorPin), countPulse, RISING);
+
+  previousMillis = millis();
 }
 
 void loop() {
-  unsigned long currentMillis = millis();
+  unsigned long now = millis();
+  unsigned long elapsed = now - previousMillis;
 
-  // run sensor readings every 1 second without blocking pulse counting
-  if (currentMillis - previousMillis >= interval) {
-    
-    // calculate water flow
-    detachInterrupt(digitalPinToInterrupt(flowSensorPin)); // Pause interrupt briefly for safe math
-    
-    // YF-S201 datasheet formula: Frequency (Hz) = 7.5 * Flow rate (L/min)
-    flowRate = (pulseCount / 7.5); 
-    totalLiters += (flowRate / 60.0); // add liters that increased for this interval
-    
-    pulseCount = 0; // reset counter for the next second
-    attachInterrupt(digitalPinToInterrupt(flowSensorPin), countPulse, RISING); // resume interrupt
+  if (elapsed >= interval) {
+    // flow sensor
+    noInterrupts();
+    unsigned int pulses = pulseCount;
+    pulseCount = 0;
+    interrupts();
+    previousMillis = now;
+
+    float seconds = elapsed / 1000.0;
+    flowRate = (pulses / seconds) / 7.5; // L/min
+    totalLiters += flowRate * (seconds / 60.0);
 
     // rain sensor
     int rainAnalog = analogRead(rainAnalogPin);
-    bool isRaining = (digitalRead(rainDigitalPin) == LOW);
+    bool isRaining = (rainAnalog < rainThreshold);
 
-    // read ultrasonic HC-SR04
+    // ultrasonic
     float distanceCm = getDistanceCm();
 
-    // report to serial monitor
+    // report
     Serial.print("Rain: ");
     Serial.print(isRaining ? "YES" : "NO ");
     Serial.print(" (Raw: ");
     Serial.print(rainAnalog);
-    
     Serial.print(") | Distance: ");
     if (distanceCm < 0) {
       Serial.print("Out of range");
@@ -91,14 +83,10 @@ void loop() {
       Serial.print(distanceCm, 1);
       Serial.print(" cm");
     }
-
     Serial.print(" | Flow: ");
     Serial.print(flowRate, 2);
     Serial.print(" L/min (Total: ");
     Serial.print(totalLiters, 2);
     Serial.println(" L)");
-
-    previousMillis = currentMillis;
   }
 }
-

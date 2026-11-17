@@ -6,19 +6,42 @@ const int trigPin = 5;         // HC-SR04 Trig
 const int echoPin = 18;        // HC-SR04 Echo
 
 // flow sensor
-volatile unsigned int pulseCount = 0; // 'volatile' because it changes inside an interrupt
-float flowRate = 0.0;                 // Liters per minute (L/min)
-float totalLiters = 0.0;              // Cumulative volume
+volatile unsigned int pulseCount = 0;
+float flowRate = 0.0;                 // L/min
+float totalLiters = 0.0;              // cumulative volume
 unsigned long previousMillis = 0;
-const unsigned long interval = 1000;  // Update every 1 second
+const unsigned long interval = 1000;  // update every 1 second
 
 // Interrupt Service Routine (runs every time YF-S201 sends a pulse)
 void countPulse() {
   pulseCount++;
 }
 
+// trigger HC-SR04 and return distance in cm
+float getDistanceCm() {
+  digitalWrite(trigPin, LOW);
+  delayMicroseconds(2);
+  digitalWrite(trigPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trigPin, LOW);
+
+  // pulseIn with a 30,000 microsecond timeout (~5 meters max) so it never freezes the code
+  long duration = pulseIn(echoPin, HIGH, 30000);
+  Serial.print("Raw duration (us): ");
+  Serial.println(duration);
+
+  delay(100)
+  
+  if (duration == 0) {
+    return -1.0; // no echo received
+  }
+  
+  // Speed of sound is ~0.0343 cm/microsec; divide by 2 for round-trip
+  return (duration * 0.0343) / 2.0;
+}
+
 void setup() {
-  Serial.begin(9600);
+  Serial.begin(115200);
 
   // rain sensor
   pinMode(rainDigitalPin, INPUT);
@@ -35,7 +58,7 @@ void setup() {
 void loop() {
   unsigned long currentMillis = millis();
 
-  // Run sensor readings every 1000ms (1 second) without blocking pulse counting
+  // run sensor readings every 1 second without blocking pulse counting
   if (currentMillis - previousMillis >= interval) {
     
     // calculate water flow
@@ -43,10 +66,10 @@ void loop() {
     
     // YF-S201 datasheet formula: Frequency (Hz) = 7.5 * Flow rate (L/min)
     flowRate = (pulseCount / 7.5); 
-    totalLiters += (flowRate / 60.0); // Add liters passed during this 1-second interval
+    totalLiters += (flowRate / 60.0); // add liters that increased for this interval
     
-    pulseCount = 0; // Reset counter for the next second
-    attachInterrupt(digitalPinToInterrupt(flowSensorPin), countPulse, RISING); // Resume interrupt
+    pulseCount = 0; // reset counter for the next second
+    attachInterrupt(digitalPinToInterrupt(flowSensorPin), countPulse, RISING); // resume interrupt
 
     // rain sensor
     int rainAnalog = analogRead(rainAnalogPin);
@@ -79,21 +102,3 @@ void loop() {
   }
 }
 
-// trigger HC-SR04 and return distance in cm
-float getDistanceCm() {
-  digitalWrite(trigPin, LOW);
-  delayMicroseconds(2);
-  digitalWrite(trigPin, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(trigPin, LOW);
-
-  // pulseIn with a 30,000 microsecond timeout (~5 meters max) so it never freezes the code
-  long duration = pulseIn(echoPin, HIGH, 30000);
-  
-  if (duration == 0) {
-    return -1.0; // Return -1 if no echo received
-  }
-  
-  // Speed of sound is ~0.0343 cm/us; divide by 2 for round-trip
-  return (duration * 0.0343) / 2.0;
-}

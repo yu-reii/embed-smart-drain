@@ -1,3 +1,4 @@
+#include<Arduino.h>
 const int flowSensorPin = 19;
 
 volatile unsigned int pulseCount = 0;
@@ -22,7 +23,7 @@ void loop() {
   unsigned long now = millis();
   unsigned long elapsed = now - previousMillis;
 
-  if (elapsed >= interval) {
+  if (elapsed >= interval) { //every second
     noInterrupts();
     unsigned int pulses = pulseCount;
     pulseCount = 0;

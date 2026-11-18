@@ -1,3 +1,4 @@
+#include<Arduino.h>
 // define pins
 const int rainAnalogPin = 34;  // Rain sensor AO
 const int rainDigitalPin = 23;  // Rain sensor DO

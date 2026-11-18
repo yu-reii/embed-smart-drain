@@ -1,3 +1,5 @@
+#include<Arduino.h>
+
 // define pins
 const int trigPin = 5;         // HC-SR04 Trig
 const int echoPin = 18;        // HC-SR04 Echo

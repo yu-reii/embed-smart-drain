@@ -1,3 +1,5 @@
+#include <Arduino.h>
+
 // define pins
 const int flowSensorPin = 19;   // YF-S201 Yellow wire
 const int rainAnalogPin = 34;   // Rain sensor AO
@@ -52,7 +54,7 @@ void loop() {
   unsigned long now = millis();
   unsigned long elapsed = now - previousMillis;
 
-  if (elapsed >= interval) {
+  if (elapsed >= interval) { // every 1 sec
     // flow sensor
     noInterrupts();
     unsigned int pulses = pulseCount;

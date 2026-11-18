@@ -40,6 +40,7 @@ small {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  background-color: #5aaff1;
 }
 .top h1 {
   margin: 0;
@@ -66,7 +67,9 @@ small {
   border-radius: 50%;
   background: var(--go);
 }
-
+#today {
+  color: var(--ink);
+}
 .grid {
   max-width: 1440px;
   margin: 0 auto;
@@ -75,6 +78,7 @@ small {
   gap: 24px;
   grid-template-columns: repeat(3, 1fr);
   grid-template-areas: "water trash trash" "flow weather room" "controls controls log" "test test test";
+  background-color: #cdeffc;
 }
 .c-water {
   grid-area: water;
@@ -106,6 +110,7 @@ small {
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 24px;
+  box-shadow: 0px 4px 12px rgba(0, 0, 0, 0.2);
 }
 .card h2 {
   margin: 0 0 16px;

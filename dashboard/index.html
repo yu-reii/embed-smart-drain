@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Drainage Monitor</title>
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>Drainage Monitor</h1>
+      <div class="meta">
+        <span id="today"></span><span class="live"><i></i>Live</span>
+      </div>
+    </header>
+
+    <main class="grid">
+      <!-- Water level -->
+      <section class="card c-water">
+        <h2>Water Level <span>(Ultrasonic Sensor)</span></h2>
+        <div class="tank-row">
+          <div class="tank">
+            <div class="fill" id="fill">
+              <svg class="wave" viewBox="0 0 400 14" preserveAspectRatio="none">
+                <path
+                  d="M0 7 Q25 0 50 7 T100 7 T150 7 T200 7 T250 7 T300 7 T350 7 T400 7 V14 H0Z"
+                />
+              </svg>
+            </div>
+            <div class="mark" title="50% line"></div>
+            <div class="pct" id="pct">--</div>
+          </div>
+          <div class="gap">
+            <div class="bracket" id="bracket"></div>
+            <div class="gap-text">
+              <b id="gapCm">--</b><small>from top</small>
+            </div>
+          </div>
+        </div>
+        <div class="state-chip" id="stateChip"></div>
+        <ul class="legend" id="legend"></ul>
+        <p class="note" id="note"></p>
+      </section>
+
+      <!-- Trash trap -->
+      <section class="card c-trash">
+        <h2>AI Trash Trap Monitor <span>(Latest snapshot, ESP32-CAM)</span></h2>
+        <div class="trash-body">
+          <div class="snap" id="snap">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3" />
+              <rect x="7" y="9" width="10" height="7" rx="1.5" />
+              <circle cx="12" cy="12.5" r="2" />
+            </svg>
+          </div>
+          <div class="trash-side">
+            <small>Trash status</small>
+            <div class="badge" id="trashBadge">Clear</div>
+            <small>Last update</small>
+            <b id="updated">--:--</b>
+          </div>
+        </div>
+      </section>
+
+      <!-- Outflow -->
+      <section class="card c-flow">
+        <h2>Drainage Outflow <span>(Flow Sensor)</span></h2>
+        <div class="pair">
+          <div class="metric">
+            <small>Flow rate (out of pump)</small><strong id="flow">--</strong
+            ><em>L/min</em>
+          </div>
+          <div class="metric">
+            <small>Total volume pumped</small><strong id="volume">--</strong
+            ><em>L</em>
+          </div>
+        </div>
+      </section>
+
+      <!-- Weather -->
+      <section class="card c-weather">
+        <h2>Weather Status <span>(Raindrop Sensor)</span></h2>
+        <div class="weather">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linejoin="round"
+          >
+            <path d="M12 3c3 4 6 7 6 11a6 6 0 0 1-12 0c0-4 3-7 6-11Z" />
+          </svg>
+          <div><b id="weather">--</b><small id="weatherSub"></small></div>
+        </div>
+      </section>
+
+      <!-- Control room -->
+      <section class="card c-room">
+        <h2>Control Room <span>(BME280)</span></h2>
+        <div class="pair">
+          <div class="metric">
+            <small>Temperature</small><strong id="temp">--</strong><em>°C</em>
+          </div>
+          <div class="metric">
+            <small>Humidity</small><strong id="hum">--</strong><em>%</em>
+          </div>
+        </div>
+      </section>
+
+      <!-- Controls -->
+      <section class="card c-controls">
+        <h2>System Controls &amp; Actuator States</h2>
+        <div class="panels">
+          <div class="panel">
+            <div><b>Gate status</b><small>(Servo Motor)</small></div>
+            <div class="btns">
+              <button class="btn go" data-topic="gate" data-v="open">
+                Open
+              </button>
+              <button class="btn stop" data-topic="gate" data-v="close">
+                Close
+              </button>
+            </div>
+            <p class="hint">
+              Tap to open or close the servo. The active state is full color.
+            </p>
+          </div>
+          <div class="panel">
+            <div><b>Water pump</b><small>(Relay)</small></div>
+            <div class="btns">
+              <button class="btn go" data-topic="pump" data-v="on">On</button>
+              <button class="btn stop" data-topic="pump" data-v="off">
+                Off
+              </button>
+            </div>
+            <p class="hint">
+              Tap to turn the relay on or off. The active state is full color.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Log -->
+      <section class="card c-log">
+        <h2>Event &amp; Alert Log</h2>
+        <ul class="log" id="log"></ul>
+      </section>
+
+      <!-- Test panel: delete when real data is connected -->
+      <section class="card c-test">
+        <h2>Test panel <span>(fake data, remove later)</span></h2>
+        <div class="test">
+          <label
+            >distance_cm: <b id="distVal"></b>
+            <input type="range" id="dist" min="-1" step="1"
+          /></label>
+          <label><input type="checkbox" id="trashChk" /> trash_detected</label>
+          <label><input type="checkbox" id="rainChk" /> raining</label>
+        </div>
+      </section>
+    </main>
+
+    <script src="script.js"></script>
+  </body>
+</html>

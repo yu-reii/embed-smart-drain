@@ -4,7 +4,7 @@ const USE_FAKE_DATA = false; // true = test panel, false = MQTT
 const MQTT_URL = "wss://broker.hivemq.com:8884/mqtt"; // public test broker
 const MQTT_USER = ""; // later: from your cloud friend
 const MQTT_PASS = "";
-const PREFIX = "drainproj-janjao-test/"; // make this unique to you
+const PREFIX = "drainproj-embedded-67x67/"; // make this unique to you
 const OFFLINE_AFTER_MS = 30000;
 
 let mqttClient = null;

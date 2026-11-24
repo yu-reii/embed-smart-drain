@@ -18,8 +18,6 @@ const int rainThreshold = 2500; // below this = raining
 volatile unsigned int pulseCount = 0;
 float flowRate = 0.0;                 // L/min
 float totalLiters = 0.0;              // cumulative volume
-unsigned long previousMillis = 0;
-const unsigned long interval = 1000;  // update every 1 second
 unsigned long lastPublish = 0;
 unsigned long lastMqttTry = 0;
 
@@ -84,8 +82,6 @@ void setup() {
 
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   lastPublish = millis();
-
-  previousMillis = millis();
 }
 
 void loop() {
@@ -94,7 +90,7 @@ void loop() {
 
 
   unsigned long now = millis();
-  unsigned long elapsed = now - previousMillis;
+  unsigned long elapsed = now - lastPublish;
   if(elapsed < PUBLISH_INTERVAL) return;
   lastPublish = now;
 
@@ -104,7 +100,7 @@ void loop() {
   pulseCount = 0;
   interrupts();
   float seconds = elapsed / 1000.0;
-  float flowRate = (pulses / seconds) / 7.5; // L/min
+  flowRate = (pulses / seconds) / 7.5; // L/min
   totalLiters += flowRate * (seconds / 60.0);
 
   // rain sensor

@@ -113,18 +113,17 @@ void loop() {
 
   // ultrasonic
   float distanceCm = getDistanceCm();
-
-  // build JSON
   char distStr[12];
   if(distanceCm < 0) strcpy(distStr, "null");
   else snprintf(distStr, sizeof(distStr), "%.1f", distanceCm);
 
-  // report + send mqtt
+  // build JSON
   char payload[160];
   snprintf(payload, sizeof(payload),
-    "{\"rain\":%s,\"rain_raw\":%d,\"distance_cm\":%s,\"flow_lpm\":%.2f}",
+    "{\"rain\":%s,\"rain_raw\":%d,\"distance_cm\":%s,\"flow_lpm\":%.2f,\"total_liters\":%.2f}",
     isRaining ? "true" : "false", rain_raw, distStr, flowRate, totalLiters);
 
+  // report + send mqtt
   Serial.println(payload);
   if(mqtt.connected()) mqtt.publish(topicData, payload);
 }

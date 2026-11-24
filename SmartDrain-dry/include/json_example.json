@@ -1,0 +1,7 @@
+{
+    "rain": true,
+    "rain_raw": 2500,
+    "distance_cm": 20,
+    "flow_lpm": 2.25,
+    "total_liters": 5.50
+}

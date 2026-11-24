@@ -12,6 +12,18 @@ const STATES = {
 
 /* ---------- Data (field names agreed with the team) ---------- */
 let data = {
+  distance_cm: -1,
+  flow_lpm: 0,
+  total_volume_l: 0,
+  raining: false,
+  temp_c: null,
+  humidity_pct: null,
+  gate: "",
+  pump: "",
+  trash_detected: false,
+  image_url: "",
+};
+/*let data = {
   distance_cm: 12,
   flow_lpm: 18.4,
   total_volume_l: 1240,
@@ -22,7 +34,7 @@ let data = {
   pump: "off",
   trash_detected: false,
   image_url: "",
-};
+};*/
 
 /* ---------- Logic ---------- */
 function waterLevelPct(distanceCm) {
@@ -71,8 +83,11 @@ function render() {
 
   $("flow").textContent = data.flow_lpm.toFixed(1);
   $("volume").textContent = Math.round(data.total_volume_l).toLocaleString();
-  $("temp").textContent = data.temp_c.toFixed(1);
-  $("hum").textContent = Math.round(data.humidity_pct);
+  $("temp").textContent = data.temp_c === null ? "--" : data.temp_c.toFixed(1);
+  $("hum").textContent =
+    data.humidity_pct === null ? "--" : Math.round(data.humidity_pct);
+  /*temp").textContent = data.temp_c.toFixed(1);
+  $("hum").textContent = Math.round(data.humidity_pct);*/
   $("weather").textContent = data.raining ? "Raining" : "Dry";
   $("weatherSub").textContent = data.raining
     ? "Monitoring water level"
@@ -124,9 +139,19 @@ function onData(incoming) {
    With NETPIE: publish "@msg/" + topic with value, and let the
    ESP32's reported data call onData() when it has actually moved. */
 function sendCommand(topic, value) {
-  setTimeout(() => onData({ [topic]: value }), 300);
+  if (USE_FAKE_DATA) {
+    setTimeout(() => onData({ [topic]: value }), 300);
+  } else {
+    publishCommand(topic, value); // button turns green only when hardware reports back
+  }
 }
 
+function setLive(online) {
+  $("liveText").textContent = online ? "Live" : "Offline";
+  const red = "#E5484D";
+  $("live").style.color = online ? "" : red;
+  $("live").querySelector("i").style.background = online ? "" : red;
+}
 /* ---------- Setup ---------- */
 $("snap").dataset.empty = $("snap").innerHTML;
 $("today").textContent = new Date().toLocaleDateString("en-GB", {
@@ -153,22 +178,15 @@ document.querySelectorAll(".btn").forEach((b) =>
   }),
 );
 
-/* Test panel (delete with the card in index.html when real data is connected) */
-const dist = $("dist");
-dist.max = TANK_HEIGHT_CM;
-dist.value = data.distance_cm;
-$("distVal").textContent = data.distance_cm;
-dist.addEventListener("input", () => {
-  $("distVal").textContent = dist.value;
-  onData({ distance_cm: +dist.value });
-});
-$("trashChk").addEventListener("change", (e) =>
-  onData({ trash_detected: e.target.checked }),
-);
-$("rainChk").checked = data.raining;
-$("rainChk").addEventListener("change", (e) =>
-  onData({ raining: e.target.checked }),
-);
-
+if (!USE_FAKE_DATA) {
+  setLive(false); // offline until the first message arrives
+  startDataSource(onData, (online) => {
+    setLive(online);
+    addLog(
+      online ? "Node online." : "Node offline (no data for 30 s).",
+      online ? "#2FA866" : "#E5484D",
+    );
+  });
+}
 addLog("Dashboard started.", "#2FA866");
 render();

@@ -107,7 +107,7 @@ void loop() {
   // ultrasonic
   float dist = getDistanceCm();
   char distStr[12];
-  if (dist < 0) strcpy(distStr, "null");
+  if (dist < 0) snprintf(distStr, sizeof(distStr), "null"); // turns out strcpy flags false positive #ok
   else snprintf(distStr, sizeof(distStr), "%.1f", dist);
   
   //flow

@@ -18,8 +18,8 @@ const int trigPin = 5;          // HC-SR04 Trig
 const int echoPin = 18;         // HC-SR04 Echo
 const int valvePin = 13;        // relay pin connected to solenoid valve
 
-const int RELAY_ON = HIGH;
-const int RELAY_OFF = LOW;
+// const int RELAY_ON = HIGH;
+// const int RELAY_OFF = LOW;
 
 
 // thresholds
@@ -46,25 +46,25 @@ volatile bool sendDone = false;
 unsigned long lastSend = 0;
 unsigned long lastActiveSeen = 0;
 
-const unsigned long VALVE_OPEN_MS = 10000; // pulse
-const unsigned long VALVE_RETRY_MS = 60000; // pause check
+// const unsigned long VALVE_OPEN_MS = 10000; // pulse
+// const unsigned long VALVE_RETRY_MS = 60000; // pause check
 
-bool valveOpen = false;
-unsigned long valveOpenedAt = 0;
-unsigned long valveClosedAt = 0;
-unsigned long valveDuration = VALVE_OPEN_MS;
+// bool valveOpen = false;
+// unsigned long valveOpenedAt = 0;
+// unsigned long valveClosedAt = 0;
+// unsigned long valveDuration = VALVE_OPEN_MS;
 
-// TO-DO:  change when trash detector 
-unsigned long chooseOpenTime() {
-  return VALVE_OPEN_MS;
-}
+// // TO-DO:  change when trash detector 
+// unsigned long chooseOpenTime() {
+//   return VALVE_OPEN_MS;
+// }
 
-void setValve(bool open){
-  digitalWrite(valvePin, open ? RELAY_ON : RELAY_OFF);
-  if (open && !valveOpen) valveOpenedAt = millis();
-  if (!open && valveOpen) valveClosedAt = millis();
-  valveOpen = open;
-}
+// void setValve(bool open){
+//   digitalWrite(valvePin, open ? RELAY_ON : RELAY_OFF);
+//   if (open && !valveOpen) valveOpenedAt = millis();
+//   if (!open && valveOpen) valveClosedAt = millis();
+//   valveOpen = open;
+// }
 
 
 // Interrupt Service Routine (runs every time YF-S201 sends a pulse)
@@ -122,16 +122,16 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
     else if (levelPct < HIGH_PCT - GAP_PCT) waterHigh = false;
   }
   
-  bool risingEdge = waterHigh && !wasHigh;
-  bool retry = waterHigh && !valveOpen && valveClosedAt != 0 &&
-                (millis() - valveClosedAt >= VALVE_RETRY_MS);
+  // bool risingEdge = waterHigh && !wasHigh;
+  // bool retry = waterHigh && !valveOpen && valveClosedAt != 0 &&
+  //               (millis() - valveClosedAt >= VALVE_RETRY_MS);
   
-  if (!valveOpen && (risingEdge || retry)) {
-    valveDuration = chooseOpenTime();
-    setValve(true);
-  }
+  // if (!valveOpen && (risingEdge || retry)) {
+  //   valveDuration = chooseOpenTime();
+  //   setValve(true);
+  // }
 
-  if(!waterHigh) setValve(false);
+  // if(!waterHigh) setValve(false);
 
   char distStr[12];
   if (dist < 0) snprintf(distStr, sizeof(distStr), "null"); // turns out strcpy flags false positive #ok
@@ -150,7 +150,7 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
     Serial.println(payload);
     esp_now_send(GATEWAY_MAC, (uint8_t *)payload, len+1);
 
-    return raining || waterHigh || valveOpen;
+    return raining || waterHigh;  // || valveOpen
 }
 
 void goToSleep() {
@@ -161,9 +161,9 @@ void goToSleep() {
   esp_sleep_enable_timer_wakeup(SLEEP_US);
   esp_sleep_enable_ext0_wakeup((gpio_num_t)rainDigitalPin, 0); // wake when DO LOW
 
-  setValve(false);
-  gpio_hold_en((gpio_num_t)valvePin); // pin off during sleep
-  gpio_deep_sleep_hold_en();
+  // setValve(false);
+  // gpio_hold_en((gpio_num_t)valvePin); // pin off during sleep
+  // gpio_deep_sleep_hold_en();
 
   Serial.println("Going to deep sleep...");
   Serial.flush();
@@ -179,9 +179,9 @@ void setup() {
   else if(cause == ESP_SLEEP_WAKEUP_EXT0) Serial.println("rain sensor (EXT0)");
   else Serial.println("power-on / reset");
 
-  gpio_hold_dis((gpio_num_t)valvePin); // release hold from deep sleep
-  digitalWrite(valvePin, RELAY_OFF); // set level
-  pinMode(valvePin, OUTPUT);
+  // gpio_hold_dis((gpio_num_t)valvePin); // release hold from deep sleep
+  // digitalWrite(valvePin, RELAY_OFF); // set level
+  // pinMode(valvePin, OUTPUT);
 
   // HC-SR04 ultrasonic
   pinMode(trigPin, OUTPUT);
@@ -221,7 +221,7 @@ void loop() {
   unsigned long now = millis();
   unsigned long elapsed = now - lastSend;
   
-  if(valveOpen && millis() - valveOpenedAt >= valveDuration) setValve(false);
+  // if(valveOpen && millis() - valveOpenedAt >= valveDuration) setValve(false);
 
   if(elapsed < ACTIVE_INTERVAL) return;
   lastSend = now;

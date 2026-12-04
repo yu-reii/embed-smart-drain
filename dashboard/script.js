@@ -1,5 +1,5 @@
 /* ---------- Settings (change these in one place) ---------- */
-const TANK_HEIGHT_CM = 30; // placeholder: inside height of the tank, sensor to floor
+const TANK_HEIGHT_CM = 28; // placeholder: inside height of the tank, sensor to floor
 const THRESHOLD_PCT = 50; // rising / critical above this
 
 const STATES = {

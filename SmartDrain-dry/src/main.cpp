@@ -1,16 +1,14 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_now.h>
-#include "payload.h"
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 
 uint8_t GATEWAY_MAC[] = {0x20, 0x50, 0x0D, 0x8D, 0x1D, 0x08}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
 
-const bool TEST_MODE = true; // test without going to sleep
+const bool TEST_MODE = false; // test without going to sleep
 
 const char* NODE_ID = "N1";
-const unsigned long SEND_INTERVAL = 5000; //ms
 
 // pins
 const int flowSensorPin = 19;   // YF-S201 Yellow wire
@@ -37,31 +35,7 @@ RTC_DATA_ATTR uint32_t seq = 0;
 RTC_DATA_ATTR char backlog[BACKLOG_MAX][200];
 RTC_DATA_ATTR uint8_t backlogCount = 0;
 
-void dropOldest(){
-  if(backlogCount == 0) return;
-  for(int i = 1; i< backlogCount; i++){
-    memcpy(backlog[i-1], backlog[i], sizeof(backlog[i])); // 1 row
-  }
-  backlogCount--;
-}
 
-void queueMessage(const char* msg) {
-  if(backlogCount == BACKLOG_MAX) { // drop oldest
-    dropOldest();
-  }
-  snprintf(backlog[backlogCount], sizeof(backlog[0]), "%s", msg);
-  backlogCount++;
-}
-
-void flushBacklog() {
-  while (backlogCount > 0) {
-    size_t n = strnlen(backlog[0], sizeof(backlog[0]));
-    if (n < sizeof(backlog[0])) {                       // properly terminated
-      if (!sendWithRetry(backlog[0], n)) return;        // gateway still down
-    }                                                   
-    dropOldest();
-  }
-}
 
 
 // flow sensor + state
@@ -95,6 +69,7 @@ float getDistanceCm() {
 
 // delivery report
 void onSent(const wifi_tx_info_t *info, esp_now_send_status_t status) {
+  sendOk = (status == ESP_NOW_SEND_SUCCESS);
   Serial.println(status == ESP_NOW_SEND_SUCCESS ? "Delivered" : "Delivery failed");
   sendDone = true;
 }
@@ -111,6 +86,33 @@ bool sendWithRetry (const char* msg, size_t len) {
     delay(50 * (attempt + 1));
   }
   return false;
+}
+
+
+void dropOldest(){
+  if(backlogCount == 0) return;
+  for(int i = 1; i< backlogCount && i < BACKLOG_MAX; i++){
+    memcpy(backlog[i-1], backlog[i], sizeof(backlog[i])); // 1 row
+  }
+  backlogCount--;
+}
+
+void queueMessage(const char* msg) {
+  if(backlogCount >= BACKLOG_MAX) { // drop oldest
+    dropOldest();
+  }
+  snprintf(backlog[backlogCount], sizeof(backlog[0]), "%s", msg);
+  backlogCount++;
+}
+
+void flushBacklog() {
+  while (backlogCount > 0) {
+    size_t n = strnlen(backlog[0], sizeof(backlog[0]));
+    if (n < sizeof(backlog[0])) {                       // properly terminated
+      if (!sendWithRetry(backlog[0], n)) return;        // gateway still down
+    }                                                   
+    dropOldest();
+  }
 }
 
 bool readAndSend(unsigned long elapsed, bool activeMode) {
@@ -144,10 +146,14 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
   int len = snprintf(payload, sizeof(payload),
     "{\"node\":\"%s\",\"seq\":%lu,\"mode\":\"%s\",\"rain\":%s,\"rain_raw\":%d,"
     "\"distance_cm\":%s,\"flow_lpm\":%.2f,\"total_liters\":%.2f}",
-    NODE_ID, activeMode ? "active" : "wake",
-    (unsigned long)seq,
+    NODE_ID, (unsigned long)seq, activeMode ? "active" : "wake",
     raining ? "true" : "false", rainRaw,
     distStr, flowRate, totalLiters);
+
+    if (len < 0 || len >= (int)sizeof(payload)) {
+      Serial.println("Payload too long, truncated");
+      len = sizeof(payload) - 1;
+    }
 
     Serial.println(payload);
     flushBacklog();
@@ -176,6 +182,8 @@ void goToSleep() {
 void setup() {
   Serial.begin(115200);
 
+  if(backlogCount > BACKLOG_MAX) backlogCount = 0;
+
   esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
   Serial.print("Wake cause: ");
   if(cause == ESP_SLEEP_WAKEUP_TIMER) Serial.println("timer (5 min)");
@@ -186,6 +194,9 @@ void setup() {
   // HC-SR04 ultrasonic
   pinMode(trigPin, OUTPUT);
   pinMode(echoPin, INPUT);
+
+  //rain sensor
+  pinMode(rainDigitalPin, INPUT);
 
   // YF-S201 flow
   pinMode(flowSensorPin, INPUT_PULLUP);

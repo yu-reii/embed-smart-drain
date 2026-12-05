@@ -120,7 +120,6 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
 
   // ultrasonic (water level with)
   float dist = getDistanceCm();
-  float levelPct = -1; // -1% = unknown
   
 
   char distStr[12];

@@ -5,7 +5,7 @@
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 
-uint8_t GATEWAY_MAC[] = {0x24, 0x6F, 0x28, 0xAA, 0xBB, 0xCC}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
+uint8_t GATEWAY_MAC[] = {0x20, 0x50, 0x0D, 0x8D, 0x1D, 0x08}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
 
 const char* NODE_ID = "N1";
 const unsigned long SEND_INTERVAL = 5000; //ms
@@ -27,14 +27,36 @@ const unsigned long ACTIVE_INTERVAL = 5000; // send every 5s when active
 const unsigned long CALM_MS = 60000; // stay awake for 60s after conditions met :)
 const unsigned long SAMPLE_MS = 1000; // flow window
 
+const int BACKLOG_MAX = 5;
+
 // survive deep sleep
 RTC_DATA_ATTR float totalLiters = 0.0;
-RTC_DATA_ATTR uint32_t seq = 0; 
+RTC_DATA_ATTR uint32_t seq = 0;
+RTC_DATA_ATTR char backlog[BACKLOG_MAX][200];
+RTC_DATA_ATTR uint8_t backlogCount = 0;
+
+void queueMessage(const char* msg) {
+  if(backlogCount == BACKLOG_MAX) { // drop oldest
+    memmove(backlog[0], backlog[1], sizeof(backlog[0]) * (BACKLOG_MAX - 1)); 
+    backlogCount--;
+  }
+  snprintf(backlog[backlogCount], sizeof(backlog[0]), "%s", msg);
+  backlogCount++;
+}
+
+void flushBacklog() {
+  while (backlogCount > 0) {
+    if(!sendWithRetry(backlog[0], strlen(backlog[0]))) return; // gateway down
+    memmove(backlog[0], backlog[1], sizeof(backlog[0]) * (backlogCount - 1));
+    backlogCount--;
+  }
+}
 
 
 // flow sensor + state
 volatile unsigned int pulseCount = 0;  // L/min
 volatile bool sendDone = false;
+volatile bool sendOk = false;
 unsigned long lastSend = 0;
 unsigned long lastActiveSeen = 0;
 
@@ -64,6 +86,20 @@ float getDistanceCm() {
 void onSent(const wifi_tx_info_t *info, esp_now_send_status_t status) {
   Serial.println(status == ESP_NOW_SEND_SUCCESS ? "Delivered" : "Delivery failed");
   sendDone = true;
+}
+
+bool sendWithRetry (const char* msg, size_t len) {
+  for(int attempt = 0; attempt <3; attempt++) {
+    sendDone = false;
+    sendOk = false;
+    if (esp_now_send(GATEWAY_MAC, (const uint8_t*)msg, len+1) == ESP_OK) {
+      unsigned long t = millis();
+      while (!sendDone && millis() - t < 100) delay(1);
+      if (sendOk) return true;
+    }
+    delay(50 * (attempt + 1));
+  }
+  return false;
 }
 
 bool readAndSend(unsigned long elapsed, bool activeMode) {
@@ -104,7 +140,8 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
     distStr, flowRate, totalLiters);
 
     Serial.println(payload);
-    esp_now_send(GATEWAY_MAC, (uint8_t *)payload, len+1);
+    flushBacklog();
+    if (backlogCount > 0 || !sendWithRetry(payload, len)) queueMessage(payload);
 
     return raining;
 }

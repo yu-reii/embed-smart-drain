@@ -3,17 +3,19 @@
 #include <esp_now.h>
 #include <esp_sleep.h>
 #include <driver/gpio.h>
+#include <esp_wifi.h>
 
 uint8_t GATEWAY_MAC[] = {0x20, 0x50, 0x0D, 0x8D, 0x1D, 0x08}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
 
-const bool TEST_MODE = false; // test without going to sleep
+const bool TEST_MODE = true; // test without going to sleep
+const uint8_t ESPNOW_CHANNEL = 6;
 
 const char* NODE_ID = "N1";
 
 // pins
 const int flowSensorPin = 19;   // YF-S201 Yellow wire
 const int rainAnalogPin = 34;   // Rain sensor AO
-const int rainDigitalPin = 33;  // DO
+const int rainDigitalPin = 33;  // Rain sensor DO
 const int trigPin = 5;          // HC-SR04 Trig
 const int echoPin = 18;         // HC-SR04 Echo
 
@@ -144,7 +146,7 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
   // build JSON
   char payload[200];
   int len = snprintf(payload, sizeof(payload),
-    "{\"node\":\"%s\",\"seq\":%lu,\"mode\":\"%s\",\"rain\":%s,\"rain_raw\":%d,"
+    "{\"node_id\":\"%s\",\"seq\":%lu,\"mode\":\"%s\",\"rain\":%s,\"rain_raw\":%d,"
     "\"distance_cm\":%s,\"flow_lpm\":%.2f,\"total_liters\":%.2f}",
     NODE_ID, (unsigned long)seq, activeMode ? "active" : "wake",
     raining ? "true" : "false", rainRaw,
@@ -204,6 +206,14 @@ void setup() {
 
   // WiFi -> setup again on every wake
   WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  esp_wifi_set_promiscuous(true);
+  esp_wifi_set_channel(ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  esp_wifi_set_promiscuous(false);
+
+  Serial.print("Channel: ");
+  Serial.println(WiFi.channel());
+
   if(esp_now_init() != ESP_OK) {
     Serial.println("ESP-NOW init failed");
     goToSleep();
@@ -212,7 +222,7 @@ void setup() {
 
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, GATEWAY_MAC, 6);
-  peer.channel = 0;
+  peer.channel = ESPNOW_CHANNEL;
   peer.encrypt = false;
   if(esp_now_add_peer(&peer) != ESP_OK){
     Serial.println("Failed to add gateway peer");

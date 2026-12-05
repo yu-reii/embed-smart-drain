@@ -7,6 +7,8 @@
 
 uint8_t GATEWAY_MAC[] = {0x20, 0x50, 0x0D, 0x8D, 0x1D, 0x08}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
 
+const bool TEST_MODE = true; // test without going to sleep
+
 const char* NODE_ID = "N1";
 const unsigned long SEND_INTERVAL = 5000; //ms
 
@@ -146,6 +148,9 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
 }
 
 void goToSleep() {
+
+  if(TEST_MODE) return;
+
   // last ESP_NOW packet sent
   unsigned long t = millis();
   while (!sendDone && millis() - t < 200) delay(1);

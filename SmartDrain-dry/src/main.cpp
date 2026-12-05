@@ -37,10 +37,17 @@ RTC_DATA_ATTR uint32_t seq = 0;
 RTC_DATA_ATTR char backlog[BACKLOG_MAX][200];
 RTC_DATA_ATTR uint8_t backlogCount = 0;
 
+void dropOldest(){
+  if(backlogCount == 0) return;
+  for(int i = 1; i< backlogCount; i++){
+    memcpy(backlog[i-1], backlog[i], sizeof(backlog[i])); // 1 row
+  }
+  backlogCount--;
+}
+
 void queueMessage(const char* msg) {
   if(backlogCount == BACKLOG_MAX) { // drop oldest
-    memmove(backlog[0], backlog[1], sizeof(backlog[0]) * (BACKLOG_MAX - 1)); 
-    backlogCount--;
+    dropOldest();
   }
   snprintf(backlog[backlogCount], sizeof(backlog[0]), "%s", msg);
   backlogCount++;
@@ -48,9 +55,11 @@ void queueMessage(const char* msg) {
 
 void flushBacklog() {
   while (backlogCount > 0) {
-    if(!sendWithRetry(backlog[0], strlen(backlog[0]))) return; // gateway down
-    memmove(backlog[0], backlog[1], sizeof(backlog[0]) * (backlogCount - 1));
-    backlogCount--;
+    size_t n = strnlen(backlog[0], sizeof(backlog[0]));
+    if (n < sizeof(backlog[0])) {                       // properly terminated
+      if (!sendWithRetry(backlog[0], n)) return;        // gateway still down
+    }                                                   
+    dropOldest();
   }
 }
 

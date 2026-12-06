@@ -149,7 +149,38 @@
               </button>
             </div>
             <p class="hint">
-              Tap to turn the relay on or off. The active state is full color.
+              On runs the pump for 30 s, Off stops it now. It also stops by
+              itself if no water flows.
+            </p>
+          </div>
+          <div class="panel">
+            <div><b>Drain valve</b><small>(Node)</small></div>
+            <div class="btns">
+              <button class="btn go" data-topic="valve" data-v="open">
+                Open
+              </button>
+              <button class="btn stop" data-topic="valve" data-v="close">
+                Close
+              </button>
+            </div>
+            <p class="hint">
+              Open = 10 s, only when water is high. Close = shut now. If the
+              Node is sleeping, commands wait for its next wake (up to 5 min).
+            </p>
+          </div>
+          <div class="panel">
+            <div><b>System mode</b><small>(Gateway)</small></div>
+            <div class="btns">
+              <button class="btn stop" data-topic="system" data-v="stop">
+                Stop all
+              </button>
+              <button class="btn go" data-topic="system" data-v="auto">
+                Auto
+              </button>
+            </div>
+            <p class="hint">
+              Stop all closes the valve and stops the pump. Auto hands control
+              back to the Gateway's automatic rules.
             </p>
           </div>
         </div>

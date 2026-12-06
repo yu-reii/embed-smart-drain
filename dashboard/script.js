@@ -20,6 +20,8 @@ let data = {
   humidity_pct: null,
   gate: "",
   pump: "",
+  valve: "", // Node valve: "open" / "close"
+  pump_guard: false, // true when the Node's no-flow guard stopped the pump
   trash_detected: false,
   image_url: "",
 };
@@ -59,7 +61,8 @@ const now = () =>
 
 function addLog(msg, color) {
   const li = document.createElement("li");
-  li.innerHTML = `<time>${now()}</time><span class="dot" style="background:${color}"></span><span>${msg}</span>`;
+  li.innerHTML = `<time>${now()}</time><span class="dot" style="background:${color}"></span><span></span>`;
+  li.lastChild.textContent = msg; // textContent: text from MQTT can't inject HTML
   const ul = $("log");
   ul.insertBefore(li, ul.firstChild);
   while (ul.children.length > 8) ul.removeChild(ul.lastChild);
@@ -81,8 +84,9 @@ function render() {
   chip.textContent = st.label;
   chip.classList.toggle("dark", st.dark);
 
-  $("flow").textContent = data.flow_lpm.toFixed(1);
-  $("volume").textContent = Math.round(data.total_volume_l).toLocaleString();
+  // Number(...) || 0 so a missing or null value from the hardware can't crash render()
+  $("flow").textContent = (Number(data.flow_lpm) || 0).toFixed(1);
+  $("volume").textContent = Math.round(Number(data.total_volume_l) || 0).toLocaleString();
   $("temp").textContent = data.temp_c === null ? "--" : data.temp_c.toFixed(1);
   $("hum").textContent =
     data.humidity_pct === null ? "--" : Math.round(data.humidity_pct);
@@ -96,9 +100,16 @@ function render() {
   const badge = $("trashBadge");
   badge.textContent = data.trash_detected ? "Trash detected" : "Clear";
   badge.classList.toggle("alert", data.trash_detected);
-  $("snap").innerHTML = data.image_url
-    ? `<img src="${data.image_url}" alt="Latest trash snapshot">`
-    : $("snap").dataset.empty;
+  // Build the <img> as an element, not an HTML string, so a strange image_url
+  // from MQTT can't inject HTML into the page.
+  if (data.image_url) {
+    const img = document.createElement("img");
+    img.src = data.image_url;
+    img.alt = "Latest trash snapshot";
+    $("snap").replaceChildren(img);
+  } else {
+    $("snap").innerHTML = $("snap").dataset.empty;
+  }
   $("updated").textContent = now();
 
   document.querySelectorAll(".btn").forEach((b) => {
@@ -127,11 +138,22 @@ function onData(incoming) {
     );
   if (data.gate !== prev.gate)
     addLog(data.gate === "open" ? "Gate opened." : "Gate closed.", "#2FA866");
-  if (data.pump !== prev.pump)
+  if (data.pump_guard && !prev.pump_guard)
+    addLog("Pump stopped: no flow detected (dry-run guard).", "#E5484D");
+  else if (data.pump !== prev.pump)
     addLog(
       data.pump === "on" ? "Pump turned on." : "Pump turned off.",
       "#2FA866",
     );
+  if (incoming.gw_event) {
+    const EVENT_TEXT = {
+      flow_check_failed: "Valve/gate open but no water flowing: check for a blockage.",
+    };
+    const ev = incoming.gw_event;
+    addLog(EVENT_TEXT[ev.type] || `Gateway event: ${ev.type}`, "#E5484D");
+  }
+  if (data.valve !== prev.valve && prev.valve !== "")
+    addLog(data.valve === "open" ? "Valve opened." : "Valve closed.", "#2FA866");
   render();
 }
 
@@ -139,6 +161,15 @@ function onData(incoming) {
    With NETPIE: publish "@msg/" + topic with value, and let the
    ESP32's reported data call onData() when it has actually moved. */
 function sendCommand(topic, value) {
+  if (topic === "system") {
+    // One-shot actions: no state to highlight, so just log the click.
+    addLog(
+      value === "stop" ? "Sent: stop valve and pump." : "Sent: back to automatic mode.",
+      value === "stop" ? "#E5484D" : "#2FA866",
+    );
+    if (!USE_FAKE_DATA) publishCommand(topic, value);
+    return;
+  }
   if (USE_FAKE_DATA) {
     setTimeout(() => onData({ [topic]: value }), 300);
   } else {
@@ -146,11 +177,20 @@ function sendCommand(topic, value) {
   }
 }
 
-function setLive(online) {
-  $("liveText").textContent = online ? "Live" : "Offline";
-  const red = "#E5484D";
-  $("live").style.color = online ? "" : red;
-  $("live").querySelector("i").style.background = online ? "" : red;
+// state: "live", "sleep" (Node in its 5-min deep sleep) or "offline".
+// true/false still work, so fake-data mode is unchanged.
+const LIVE_STYLE = {
+  live: { text: "Live", color: "" },
+  sleep: { text: "Sleeping", color: "#8AA0A7" },
+  offline: { text: "Offline", color: "#E5484D" },
+};
+function setLive(state) {
+  if (state === true) state = "live";
+  if (state === false) state = "offline";
+  const s = LIVE_STYLE[state] || LIVE_STYLE.offline;
+  $("liveText").textContent = s.text;
+  $("live").style.color = s.color;
+  $("live").querySelector("i").style.background = s.color;
 }
 /* ---------- Setup ---------- */
 $("snap").dataset.empty = $("snap").innerHTML;
@@ -179,13 +219,15 @@ document.querySelectorAll(".btn").forEach((b) =>
 );
 
 if (!USE_FAKE_DATA) {
-  setLive(false); // offline until the first message arrives
-  startDataSource(onData, (online) => {
-    setLive(online);
-    addLog(
-      online ? "Node online." : "Node offline (no data for 30 s).",
-      online ? "#2FA866" : "#E5484D",
-    );
+  setLive("offline"); // offline until the first message arrives
+  const LIVE_LOG = {
+    live: ["Node online.", "#2FA866"],
+    sleep: ["Node sleeping (calm, wakes every 5 min).", "#8AA0A7"],
+    offline: ["Node offline (no data).", "#E5484D"],
+  };
+  startDataSource(onData, (state) => {
+    setLive(state);
+    addLog(...LIVE_LOG[state]);
   });
 }
 addLog("Dashboard started.", "#2FA866");

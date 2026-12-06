@@ -26,6 +26,8 @@ const int pumpPin = 16;
 const float WATER_HIGH_CM = 14.0;
 const float WATER_HIGH_CLEAR_CM = 15.5;
 const uint16_t VALVE_MAX_S = 60;
+
+const unsigned long VALVE_HOLD_MS = 20000;
 const uint16_t PUMP_MAX_S = 120;
 const unsigned long PUMP_CHECK_MS = 5000; // flow check window
 const unsigned long PUMP_MIN_PULSES = 5;
@@ -189,15 +191,15 @@ void handleCommand() {
   if (p) id = strtoul(p+9, NULL, 10);
   p = strstr(cmdBuff, "\"valve_open_s\":");
   if (p) valveSec = atoi(p+15);
-  p = strstr(cmdBuff, "\"pump_run_s\":");
-  if (p) pumpSec = atoi(p+13);
+  p = strstr(cmdBuff, "\"pump_on_s\":");
+  if (p) pumpSec = atoi(p+12);
 
   if (id != 0 && id != lastCmdId) {
     lastCmdId = id;
 
     if(valveSec == 0){ // close
       setValve(false);
-    } else if(valveSec > 0 && waterHigh) {
+    } else if(valveSec > 0) {          // no waterHigh check: the CAM decides
       if(valveSec > VALVE_MAX_S) valveSec = VALVE_MAX_S;
       valveDuration = valveSec * 1000UL;
       setValve(true);

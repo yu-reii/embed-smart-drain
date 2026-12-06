@@ -113,9 +113,47 @@ function render() {
   $("updated").textContent = now();
 
   document.querySelectorAll(".btn").forEach((b) => {
-    b.classList.toggle("active", data[b.dataset.topic] === b.dataset.v);
+    const t = b.dataset.topic;
+    b.classList.toggle("active", data[t] === b.dataset.v);
+    // "Sending…" while we wait for the hardware to confirm this exact button
+    const waiting = pending[t] && pending[t].value === b.dataset.v;
+    b.textContent = waiting ? "Sending…" : b.dataset.label;
+    b.style.opacity = waiting ? "0.6" : "";
   });
 }
+
+/* ---------- Pending commands ----------
+   A click goes Dashboard -> NETPIE -> Gateway -> waits for the Node's next
+   message (every 5 s, or up to 5 min if asleep) -> Node reports back.
+   Until then the button says "Sending…". */
+const PENDING_TIMEOUT_MS = 20000;
+const pending = {}; // topic -> { value, at }
+const NICE = { valve: "Valve", pump: "Pump", gate: "Gate" };
+
+function clearConfirmedPending() {
+  Object.keys(pending).forEach((t) => {
+    if (data[t] === pending[t].value) {
+      addLog(`${NICE[t] || t} confirmed by hardware.`, "#2FA866");
+      delete pending[t];
+    }
+  });
+}
+
+setInterval(() => {
+  let changed = false;
+  Object.keys(pending).forEach((t) => {
+    if (Date.now() - pending[t].at > PENDING_TIMEOUT_MS) {
+      const hint = t === "valve" ? " (the valve only opens when water is high)" : "";
+      addLog(
+        `No confirmation for ${NICE[t] || t} yet: Node may be asleep${hint}.`,
+        "#E9B52F",
+      );
+      delete pending[t];
+      changed = true;
+    }
+  });
+  if (changed) render();
+}, 1000);
 
 /* Call this whenever new data arrives (fake now, NETPIE later). */
 function onData(incoming) {
@@ -154,6 +192,7 @@ function onData(incoming) {
   }
   if (data.valve !== prev.valve && prev.valve !== "")
     addLog(data.valve === "open" ? "Valve opened." : "Valve closed.", "#2FA866");
+  clearConfirmedPending();
   render();
 }
 
@@ -170,6 +209,9 @@ function sendCommand(topic, value) {
     if (!USE_FAKE_DATA) publishCommand(topic, value);
     return;
   }
+  pending[topic] = { value, at: Date.now() };
+  addLog(`Sent: ${NICE[topic] || topic} ${value} (waiting for hardware…)`, "#8AA0A7");
+  render();
   if (USE_FAKE_DATA) {
     setTimeout(() => onData({ [topic]: value }), 300);
   } else {
@@ -211,12 +253,14 @@ $("note").textContent =
   `Normal: below ${THRESHOLD_PCT}%, no trash. Trash detected: below ${THRESHOLD_PCT}%, trash. ` +
   `Rising: above ${THRESHOLD_PCT}%, no trash. Critical: above ${THRESHOLD_PCT}%, trash.`;
 
-document.querySelectorAll(".btn").forEach((b) =>
+document.querySelectorAll(".btn").forEach((b) => {
+  b.dataset.label = b.textContent.trim(); // so render() can swap in "Sending…" and back
   b.addEventListener("click", () => {
-    if (data[b.dataset.topic] !== b.dataset.v)
-      sendCommand(b.dataset.topic, b.dataset.v);
-  }),
-);
+    const t = b.dataset.topic;
+    if (pending[t] && pending[t].value === b.dataset.v) return; // already waiting
+    if (data[t] !== b.dataset.v) sendCommand(t, b.dataset.v);
+  });
+});
 
 if (!USE_FAKE_DATA) {
   setLive("offline"); // offline until the first message arrives

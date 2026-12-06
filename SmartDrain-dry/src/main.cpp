@@ -7,7 +7,7 @@
 
 uint8_t GATEWAY_MAC[] = {0x20, 0x50, 0x0D, 0x8D, 0x1D, 0x08}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
 
-const bool TEST_MODE = false; // test without going to sleep
+const bool TEST_MODE = true; // test without going to sleep
 const uint8_t ESPNOW_CHANNEL = 6;
 
 const char* NODE_ID = "N1";
@@ -155,12 +155,14 @@ void flushBacklog() {
 
 void setValve(bool open) {
   digitalWrite(valvePin, open ? HIGH : LOW); // high = on
+  Serial.println(open ? "Valve ON" : "Valve OFF"); 
   if (open && !valveOpen) valveOpenedAt = millis();
   valveOpen = open;
 }
 
 void setPump(bool on){
   digitalWrite(pumpPin, on? HIGH : LOW);
+  Serial.println(on ? "Pump ON" : "Pump OFF");
   if(on && !pumpOn){
     pumpStartedAt = millis();
     pumpCheckAt = millis();
@@ -170,6 +172,7 @@ void setPump(bool on){
 }
 
 void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+  Serial.println("RX from CAM"); 
   if(memcmp(info->src_addr, GATEWAY_MAC, 6) != 0) return;
   if(len <= 0 || len >= (int)sizeof(cmdBuff) || cmdReady) return;
   memcpy(cmdBuff, data, len);
@@ -179,6 +182,7 @@ void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
 
 void handleCommand() {
   if(!cmdReady) return;
+  Serial.printf("Command: %s\n", cmdBuff); 
   uint32_t id = 0;
   int valveSec = -1, pumpSec = -1;
   const char* p = strstr(cmdBuff, "\"cmd_id\":");
@@ -191,18 +195,19 @@ void handleCommand() {
   if (id != 0 && id != lastCmdId) {
     lastCmdId = id;
 
-    if(valveSec <= 0){ // close
+    if(valveSec == 0){ // close
       setValve(false);
-    } else if(waterHigh) {
+    } else if(valveSec > 0 && waterHigh) {
       if(valveSec > VALVE_MAX_S) valveSec = VALVE_MAX_S;
       valveDuration = valveSec * 1000UL;
       setValve(true);
     }
 
-    if(pumpSec <= 0){ // close
+    if(pumpSec == 0){ // close
       setPump(false);
     } else if(pumpSec > 0) {
       if(pumpSec > PUMP_MAX_S) pumpSec = PUMP_MAX_S;
+      pumpFault = false;  // reset
       pumpDuration = pumpSec * 1000UL;
       setPump(true);
     }

@@ -16,11 +16,12 @@ const TOPICS = {
   node:        "@msg/raw/N1",            // confirmed from the NETPIE device page
   gatewayData: "@msg/gw/status",         // Gateway relay: {"data":{"flow","rain","total_l","seq","rssi","pdr"}}
   trash:       "@msg/TODO-ai-trash",     // trash_detected, trash_confidence, image_url
-  gatewayCmd:  "@msg/gw/cmd",            // PROPOSED topic, not confirmed yet. Payloads: see buildCommand()
+  gatewayCmd:  "@msg/gw/cmd",            // confirmed by the Gateway friend. Payloads: see buildCommand()
+  gatewayEvent:"@msg/gw/event",          // {"type":"cmd_done","cmd_id":..,"valve":..,"pump":..}
 };
 
 // How long a dashboard tap keeps the valve open / the pump running (seconds).
-// The Node format: {"valve_open_s":10}, {"pump_run_s":30}; 0 = stop now.
+// Gateway format: {"valve_open_s":10}, {"pump_on_s":30}, {"valve":0,"pump":0}, {"mode":"auto"}
 const VALVE_OPEN_S = 10;
 const PUMP_RUN_S = 30;
 
@@ -95,6 +96,9 @@ function startDataSource(onData, onOnline) {
     let d;
     try { d = JSON.parse(buf.toString()); } catch (e) {
       console.warn("[NETPIE] Non-JSON message on", topic, buf.toString());
+      // Broken event (e.g. long Thai text cut off by the Gateway): still log its type.
+      const m = topic === TOPICS.gatewayEvent && buf.toString().match(/"type":"([^"]+)"/);
+      if (m) onData({ gw_event: { type: m[1], detail: "", at: Date.now() } });
       return;
     }
 
@@ -106,6 +110,17 @@ function startDataSource(onData, onOnline) {
     } else if (topic === TOPICS.gatewayData) {
       lastSeen.gatewayData = Date.now();
       onData(mapGateway(d));
+    } else if (topic === TOPICS.gatewayEvent) {
+      if (d.type === "cmd_done") {
+        console.info("[NETPIE] Node finished command", d.cmd_id, "valve:", d.valve, "pump:", d.pump);
+        const out = {};
+        if ("valve" in d) out.valve = Number(d.valve) ? "open" : "close"; // true/1 -> open
+        if ("pump" in d) Object.assign(out, mapPump(d.pump));
+        onData(out);
+      } else if (d.type) {
+        // Other Gateway events, e.g. "flow_check_failed": show them in the Event log.
+        onData({ gw_event: { type: d.type, detail: d.detail || "", at: Date.now() } });
+      }
     } else if (topic === TOPICS.trash) {
       lastSeen.trash = Date.now();
       onData(pick(d, ["trash_detected", "trash_confidence", "image_url"]));
@@ -145,11 +160,18 @@ function mapPump(p) {
 // Seen so far: {"data":{"flow":0,"rain":1,"rain_raw":4095,"total_l":0,"seq":72,"rssi":-23,"pdr":100}}
 // Fields may be inside "data" or at the top level, so both are read.
 // gate/pump/temp_c/humidity_pct are picked up too if the Gateway adds them later.
+// Newer format: {"data":{"state":"NORMAL","mode":"manual","gate":100,"valve":0,"pump":1,"cmd_id":25,...}}
+// valve/pump are NOT taken from here: the Gateway's view can lag behind the Node
+// (seen: Gateway pump 1 while the Node already reported 2), which would make the
+// buttons flicker. They come from @msg/raw/N1 and @msg/gw/event instead.
 function mapGateway(d) {
   const src = d.data && typeof d.data === "object" ? { ...d, ...d.data } : d;
-  const out = pick(src, ["gate", "temp_c", "humidity_pct"]);
-  if ("pump" in src) Object.assign(out, mapPump(src.pump));
-  if ("valve" in src) out.valve = src.valve ? "open" : "close";
+  const out = pick(src, ["temp_c", "humidity_pct"]);
+  if ("gate" in src) {
+    // gate: number (assumed % open, 0 = closed) or already "open"/"close"
+    out.gate = typeof src.gate === "number" ? (src.gate > 0 ? "open" : "close") : src.gate;
+  }
+  if ("mode" in src) out.system = src.mode === "auto" ? "auto" : "manual"; // lights up the Auto button
   if ("flow" in src) out.flow_lpm = src.flow;
   if ("rain" in src) out.raining = Boolean(src.rain); // 1/0 -> true/false
   if ("total_l" in src) out.total_volume_l = src.total_l;
@@ -191,6 +213,8 @@ function publishCommand(topic, value) {
 // No cmd_id here: the Gateway adds it (its own counter), so the IDs never clash.
 function buildCommand(topic, value) {
   if (topic === "valve") return { valve_open_s: value === "open" ? VALVE_OPEN_S : 0 };
-  if (topic === "pump") return { pump_run_s: value === "on" ? PUMP_RUN_S : 0 };
+  if (topic === "pump") return { pump_on_s: value === "on" ? PUMP_RUN_S : 0 };
+  if (topic === "system" && value === "stop") return { valve: 0, pump: 0 };
+  if (topic === "system" && value === "auto") return { mode: "auto" };
   return { [topic + "_cmd"]: value }; // gate: format not decided yet
 }

@@ -61,7 +61,8 @@ const now = () =>
 
 function addLog(msg, color) {
   const li = document.createElement("li");
-  li.innerHTML = `<time>${now()}</time><span class="dot" style="background:${color}"></span><span>${msg}</span>`;
+  li.innerHTML = `<time>${now()}</time><span class="dot" style="background:${color}"></span><span></span>`;
+  li.lastChild.textContent = msg; // textContent: text from MQTT can't inject HTML
   const ul = $("log");
   ul.insertBefore(li, ul.firstChild);
   while (ul.children.length > 8) ul.removeChild(ul.lastChild);
@@ -85,9 +86,7 @@ function render() {
 
   // Number(...) || 0 so a missing or null value from the hardware can't crash render()
   $("flow").textContent = (Number(data.flow_lpm) || 0).toFixed(1);
-  $("volume").textContent = Math.round(
-    Number(data.total_volume_l) || 0,
-  ).toLocaleString();
+  $("volume").textContent = Math.round(Number(data.total_volume_l) || 0).toLocaleString();
   $("temp").textContent = data.temp_c === null ? "--" : data.temp_c.toFixed(1);
   $("hum").textContent =
     data.humidity_pct === null ? "--" : Math.round(data.humidity_pct);
@@ -146,11 +145,15 @@ function onData(incoming) {
       data.pump === "on" ? "Pump turned on." : "Pump turned off.",
       "#2FA866",
     );
+  if (incoming.gw_event) {
+    const EVENT_TEXT = {
+      flow_check_failed: "Valve/gate open but no water flowing: check for a blockage.",
+    };
+    const ev = incoming.gw_event;
+    addLog(EVENT_TEXT[ev.type] || `Gateway event: ${ev.type}`, "#E5484D");
+  }
   if (data.valve !== prev.valve && prev.valve !== "")
-    addLog(
-      data.valve === "open" ? "Valve opened." : "Valve closed.",
-      "#2FA866",
-    );
+    addLog(data.valve === "open" ? "Valve opened." : "Valve closed.", "#2FA866");
   render();
 }
 
@@ -158,6 +161,15 @@ function onData(incoming) {
    With NETPIE: publish "@msg/" + topic with value, and let the
    ESP32's reported data call onData() when it has actually moved. */
 function sendCommand(topic, value) {
+  if (topic === "system") {
+    // One-shot actions: no state to highlight, so just log the click.
+    addLog(
+      value === "stop" ? "Sent: stop valve and pump." : "Sent: back to automatic mode.",
+      value === "stop" ? "#E5484D" : "#2FA866",
+    );
+    if (!USE_FAKE_DATA) publishCommand(topic, value);
+    return;
+  }
   if (USE_FAKE_DATA) {
     setTimeout(() => onData({ [topic]: value }), 300);
   } else {

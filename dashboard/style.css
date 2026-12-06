@@ -77,7 +77,8 @@ small {
   display: grid;
   gap: 24px;
   grid-template-columns: repeat(3, 1fr);
-  grid-template-areas: "water trash trash" "flow weather room" "controls controls log" "test test test";
+  /* Control Room (BME280) removed: Weather now spans 2 columns, lined up under the trash card */
+  grid-template-areas: "water trash trash" "flow weather weather" "controls controls log" "test test test";
   background-color: #cdeffc;
 }
 .c-water {
@@ -91,9 +92,6 @@ small {
 }
 .c-weather {
   grid-area: weather;
-}
-.c-room {
-  grid-area: room;
 }
 .c-controls {
   grid-area: controls;
@@ -262,7 +260,7 @@ small {
   gap: 24px;
 }
 .snap {
-  aspect-ratio: 16/9;
+  aspect-ratio: 4/3; /* same shape as the ESP32-CAM photo (320x240) */
   border: 2px dashed var(--line);
   border-radius: 10px;
   background: var(--panel);
@@ -278,7 +276,8 @@ small {
 .snap img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain; /* never crop the photo */
+  display: block;
 }
 .trash-side {
   display: flex;

@@ -69,6 +69,7 @@ function addLog(msg, color) {
 }
 
 /* ---------- Render ---------- */
+let shownImage = null; // the photo currently on screen
 function render() {
   const pct = waterLevelPct(data.distance_cm);
   const key = getState(pct, data.trash_detected);
@@ -87,11 +88,12 @@ function render() {
   // Number(...) || 0 so a missing or null value from the hardware can't crash render()
   $("flow").textContent = (Number(data.flow_lpm) || 0).toFixed(1);
   $("volume").textContent = Math.round(Number(data.total_volume_l) || 0).toLocaleString();
-  $("temp").textContent = data.temp_c === null ? "--" : data.temp_c.toFixed(1);
-  $("hum").textContent =
-    data.humidity_pct === null ? "--" : Math.round(data.humidity_pct);
-  /*temp").textContent = data.temp_c.toFixed(1);
-  $("hum").textContent = Math.round(data.humidity_pct);*/
+  // Control Room card was removed from index.html; only fill it if it comes back.
+  if ($("temp"))
+    $("temp").textContent = data.temp_c === null ? "--" : data.temp_c.toFixed(1);
+  if ($("hum"))
+    $("hum").textContent =
+      data.humidity_pct === null ? "--" : Math.round(data.humidity_pct);
   $("weather").textContent = data.raining ? "Raining" : "Dry";
   $("weatherSub").textContent = data.raining
     ? "Monitoring water level"
@@ -102,15 +104,24 @@ function render() {
   badge.classList.toggle("alert", data.trash_detected);
   // Build the <img> as an element, not an HTML string, so a strange image_url
   // from MQTT can't inject HTML into the page.
-  if (data.image_url) {
-    const img = document.createElement("img");
-    img.src = data.image_url;
-    img.alt = "Latest trash snapshot";
-    $("snap").replaceChildren(img);
-  } else {
-    $("snap").innerHTML = $("snap").dataset.empty;
+  // Only rebuild when the photo changed (render() runs every few seconds).
+  if (data.image_url !== shownImage) {
+    shownImage = data.image_url;
+    if (data.image_url) {
+      const img = document.createElement("img");
+      img.src = data.image_url;
+      img.alt = "Latest trash snapshot";
+      $("snap").replaceChildren(img);
+    } else {
+      $("snap").innerHTML = $("snap").dataset.empty;
+    }
   }
-  $("updated").textContent = now();
+  $("aiInfo").textContent = data.ai_label
+    ? `${data.ai_label} (${Math.round((data.trash_confidence || 0) * 100)}%)`
+    : "--";
+  $("updated").textContent = data.image_ts
+    ? new Date(data.image_ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+    : "--:--";
 
   document.querySelectorAll(".btn").forEach((b) => {
     const t = b.dataset.topic;

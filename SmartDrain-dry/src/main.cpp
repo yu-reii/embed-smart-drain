@@ -20,11 +20,15 @@ const int trigPin = 5;          // HC-SR04 Trig
 const int echoPin = 18;         // HC-SR04 Echo
 const int valvePin = 13;
 const int ldrPin = 35;
+const int pumpPin = 16;
 
-// valve
+// valve + pump
 const float WATER_HIGH_CM = 14.0;
 const float WATER_HIGH_CLEAR_CM = 15.5;
 const uint16_t VALVE_MAX_S = 60;
+const uint16_t PUMP_MAX_S = 120;
+const unsigned long PUMP_CHECK_MS = 5000; // flow check window
+const unsigned long PUMP_MIN_PULSES = 5;
 
 // thresholds
 const int rainThreshold = 2500; // below this = raining
@@ -50,6 +54,14 @@ bool valveOpen = false;
 unsigned long valveOpenedAt = 0;
 unsigned long valveDuration = 0;
 
+bool pumpOn = false;
+bool pumpFault = false;
+unsigned long pumpStartedAt = 0;
+unsigned long pumpDuration = 0;
+unsigned long pumpCheckAt = 0;
+unsigned long pumpCheckPulses = 0;
+volatile unsigned long totalPulses = 0;
+
 volatile bool cmdReady = false;
 char cmdBuff[128];
 
@@ -65,6 +77,7 @@ unsigned long lastActiveSeen = 0;
 // Interrupt Service Routine (runs every time YF-S201 sends a pulse)
 void IRAM_ATTR countPulse() {
   pulseCount = pulseCount + 1;
+  totalPulses = totalPulses + 1;
 }
 
 int readLight(){
@@ -146,6 +159,16 @@ void setValve(bool open) {
   valveOpen = open;
 }
 
+void setPump(bool on){
+  digitalWrite(pumpPin, on? HIGH : LOW);
+  if(on && !pumpOn){
+    pumpStartedAt = millis();
+    pumpCheckAt = millis();
+    pumpCheckPulses = totalPulses;
+  }
+  pumpOn = on;
+}
+
 void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
   if(memcmp(info->src_addr, GATEWAY_MAC, 6) != 0) return;
   if(len <= 0 || len >= (int)sizeof(cmdBuff) || cmdReady) return;
@@ -157,20 +180,31 @@ void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
 void handleCommand() {
   if(!cmdReady) return;
   uint32_t id = 0;
-  int sec = 0;
+  int valveSec = -1, pumpSec = -1;
   const char* p = strstr(cmdBuff, "\"cmd_id\":");
   if (p) id = strtoul(p+9, NULL, 10);
   p = strstr(cmdBuff, "\"valve_open_s\":");
-  if (p) sec = atoi(p+15);
+  if (p) valveSec = atoi(p+15);
+  p = strstr(cmdBuff, "\"pump_run_s\":");
+  if (p) pumpSec = atoi(p+13);
 
   if (id != 0 && id != lastCmdId) {
     lastCmdId = id;
-    if(sec <= 0){ // close
+
+    if(valveSec <= 0){ // close
       setValve(false);
     } else if(waterHigh) {
-      if(sec > VALVE_MAX_S) sec = VALVE_MAX_S;
-      valveDuration = sec * 1000UL;
+      if(valveSec > VALVE_MAX_S) valveSec = VALVE_MAX_S;
+      valveDuration = valveSec * 1000UL;
       setValve(true);
+    }
+
+    if(pumpSec <= 0){ // close
+      setPump(false);
+    } else if(pumpSec > 0) {
+      if(pumpSec > PUMP_MAX_S) pumpSec = PUMP_MAX_S;
+      pumpDuration = pumpSec * 1000UL;
+      setPump(true);
     }
   }
   cmdReady = false;
@@ -221,11 +255,11 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
   char payload[250];
   int len = snprintf(payload, sizeof(payload),
     "{\"node_id\":\"%s\",\"seq\":%lu,\"mode\":\"%s\",\"rain\":%s,\"rain_raw\":%d,"
-    "\"water_high\":%s,\"valve\":%s,\"distance_cm\":%s,\"flow_lpm\":%.2f,"
+    "\"water_high\":%s,\"valve\":%s,\"pump\":%d,\"distance_cm\":%s,\"flow_lpm\":%.2f,"
     "\"total_liters\":%.2f,\"light\":%d,\"ack\":%lu}",
     NODE_ID, (unsigned long)seq, activeMode ? "active" : "wake",
     raining ? "true" : "false", rainRaw,
-    waterHigh ? "true" : "false", valveOpen ? "true" : "false",
+    waterHigh ? "true" : "false", valveOpen ? "true" : "false", pumpFault ? 2 : (pumpOn ? 1:0),
     distStr, flowRate, totalLiters, lightRaw, (unsigned long)lastCmdId);
 
     if (len < 0 || len >= (int)sizeof(payload)) {
@@ -239,7 +273,7 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
     if (!sent) queueMessage(payload);
     else listenWindow(300); // CAM reply
 
-    return raining || waterHigh || valveOpen;
+    return raining || waterHigh || valveOpen || pumpOn;
 }
 
 void goToSleep() {
@@ -249,6 +283,9 @@ void goToSleep() {
   setValve(false); // close valve before sleep
   gpio_hold_en((gpio_num_t)valvePin);
   gpio_deep_sleep_hold_en();
+
+  setPump(false);
+  gpio_hold_en((gpio_num_t)pumpPin);
 
   // last ESP_NOW packet sent
   unsigned long t = millis();
@@ -290,6 +327,11 @@ void setup() {
   gpio_hold_dis((gpio_num_t)valvePin);
   digitalWrite(valvePin, LOW);
   pinMode(valvePin, OUTPUT);
+
+  // pump
+  gpio_hold_dis((gpio_num_t)pumpPin);
+  digitalWrite(pumpPin, LOW);
+  pinMode(pumpPin, OUTPUT);
 
   // WiFi -> setup again on every wake
   WiFi.mode(WIFI_STA);
@@ -335,6 +377,21 @@ void loop() {
   
   handleCommand();
   if(valveOpen && millis()-valveOpenedAt >= valveDuration) setValve(false);
+
+  if(pumpOn){
+    if(millis() - pumpStartedAt >= pumpDuration) {
+      setPump(false);
+    } else if(millis() - pumpCheckAt >= PUMP_CHECK_MS){
+      if(totalPulses - pumpCheckPulses < PUMP_MIN_PULSES) {
+        setPump(false);
+        pumpFault = true;
+        Serial.println("Pump stopped: no flow");
+      } else {
+        pumpCheckAt = millis();
+        pumpCheckPulses = totalPulses;
+      }
+    }
+  }
 
   if(elapsed < ACTIVE_INTERVAL) return;
   lastSend = now;

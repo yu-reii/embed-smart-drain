@@ -4,3 +4,7 @@ node_modules/
 package.json
 package-lock.json
 dashboard/config.js
+notifier/.env
+notifier/node_modules
+!notifier/package.json
+!notifier/package-lock.json

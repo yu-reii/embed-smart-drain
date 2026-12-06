@@ -1,0 +1,15 @@
+{
+  "name": "drainage-line-notifier",
+  "version": "1.0.0",
+  "description": "LINE alert bot for the drainage monitor (NETPIE -> LINE Messaging API)",
+  "main": "notify.js",
+  "scripts": {
+    "start": "node notify.js",
+    "test-line": "node notify.js --test"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "mqtt": "^5.10.0"
+  }
+}

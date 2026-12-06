@@ -379,15 +379,15 @@ void loop() {
   if(valveOpen && millis()-valveOpenedAt >= valveDuration) setValve(false);
 
   if(pumpOn){
-    if(millis() - pumpStartedAt >= pumpDuration) {
+    if(millis() - pumpStartedAt >= pumpDuration) {            // time's up
       setPump(false);
-    } else if(millis() - pumpCheckAt >= PUMP_CHECK_MS){
-      if(totalPulses - pumpCheckPulses < PUMP_MIN_PULSES) {
+    } else if(millis() - pumpCheckAt >= PUMP_CHECK_MS){       // run too long
+      if(totalPulses - pumpCheckPulses < PUMP_MIN_PULSES) {   // no water moving!!!! danger
         setPump(false);
         pumpFault = true;
         Serial.println("Pump stopped: no flow");
       } else {
-        pumpCheckAt = millis();
+        pumpCheckAt = millis();                               // flow ok, new check window
         pumpCheckPulses = totalPulses;
       }
     }

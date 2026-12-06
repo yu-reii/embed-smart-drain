@@ -7,7 +7,7 @@
 
 uint8_t GATEWAY_MAC[] = {0x20, 0x50, 0x0D, 0x8D, 0x1D, 0x08}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
 
-const bool TEST_MODE = true; // test without going to sleep
+const bool TEST_MODE = false; // test without going to sleep
 const uint8_t ESPNOW_CHANNEL = 6;
 
 const char* NODE_ID = "N1";
@@ -18,7 +18,13 @@ const int rainAnalogPin = 34;   // Rain sensor AO
 const int rainDigitalPin = 33;  // Rain sensor DO
 const int trigPin = 5;          // HC-SR04 Trig
 const int echoPin = 18;         // HC-SR04 Echo
+const int valvePin = 13;
+const int ldrPin = 35;
 
+// valve
+const float WATER_HIGH_CM = 14.0;
+const float WATER_HIGH_CLEAR_CM = 15.5;
+const uint16_t VALVE_MAX_S = 60;
 
 // thresholds
 const int rainThreshold = 2500; // below this = raining
@@ -34,10 +40,18 @@ const int BACKLOG_MAX = 5;
 // survive deep sleep
 RTC_DATA_ATTR float totalLiters = 0.0;
 RTC_DATA_ATTR uint32_t seq = 0;
-RTC_DATA_ATTR char backlog[BACKLOG_MAX][200];
+RTC_DATA_ATTR char backlog[BACKLOG_MAX][250];
 RTC_DATA_ATTR uint8_t backlogCount = 0;
 
+RTC_DATA_ATTR bool waterHigh = false;
+RTC_DATA_ATTR uint32_t lastCmdId = 0;
 
+bool valveOpen = false;
+unsigned long valveOpenedAt = 0;
+unsigned long valveDuration = 0;
+
+volatile bool cmdReady = false;
+char cmdBuff[128];
 
 
 // flow sensor + state
@@ -51,6 +65,15 @@ unsigned long lastActiveSeen = 0;
 // Interrupt Service Routine (runs every time YF-S201 sends a pulse)
 void IRAM_ATTR countPulse() {
   pulseCount = pulseCount + 1;
+}
+
+int readLight(){
+  long sum = 0;
+  for(int i=0; i<8; i++){         //avg from 8 samples
+    sum+= analogRead(ldrPin);
+    delay(2);
+  }
+  return sum/8;
 }
 
 // trigger HC-SR04 and return distance in cm (-1 if no echo)
@@ -117,6 +140,49 @@ void flushBacklog() {
   }
 }
 
+void setValve(bool open) {
+  digitalWrite(valvePin, open ? HIGH : LOW); // high = on
+  if (open && !valveOpen) valveOpenedAt = millis();
+  valveOpen = open;
+}
+
+void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
+  if(memcmp(info->src_addr, GATEWAY_MAC, 6) != 0) return;
+  if(len <= 0 || len >= (int)sizeof(cmdBuff) || cmdReady) return;
+  memcpy(cmdBuff, data, len);
+  cmdBuff[len] = '\0';
+  cmdReady = true;
+}
+
+void handleCommand() {
+  if(!cmdReady) return;
+  uint32_t id = 0;
+  int sec = 0;
+  const char* p = strstr(cmdBuff, "\"cmd_id\":");
+  if (p) id = strtoul(p+9, NULL, 10);
+  p = strstr(cmdBuff, "\"valve_open_s\":");
+  if (p) sec = atoi(p+15);
+
+  if (id != 0 && id != lastCmdId) {
+    lastCmdId = id;
+    if(sec <= 0){ // close
+      setValve(false);
+    } else if(waterHigh) {
+      if(sec > VALVE_MAX_S) sec = VALVE_MAX_S;
+      valveDuration = sec * 1000UL;
+      setValve(true);
+    }
+  }
+  cmdReady = false;
+}
+
+void listenWindow(unsigned long ms) {
+  unsigned long t = millis();
+  while(millis() - t < ms && !cmdReady) delay(5);
+  handleCommand();
+}
+
+
 bool readAndSend(unsigned long elapsed, bool activeMode) {
   // flow
   noInterrupts();
@@ -135,6 +201,14 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
 
   // ultrasonic (water level with)
   float dist = getDistanceCm();
+
+  // light sensor
+  int lightRaw = readLight();
+
+  if(dist>0) {
+    if(dist <= WATER_HIGH_CM) waterHigh = true;
+    else if(dist >= WATER_HIGH_CLEAR_CM) waterHigh = false;
+  }
   
 
   char distStr[12];
@@ -144,13 +218,15 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
   seq++; // check sequence
 
   // build JSON
-  char payload[200];
+  char payload[250];
   int len = snprintf(payload, sizeof(payload),
     "{\"node_id\":\"%s\",\"seq\":%lu,\"mode\":\"%s\",\"rain\":%s,\"rain_raw\":%d,"
-    "\"distance_cm\":%s,\"flow_lpm\":%.2f,\"total_liters\":%.2f}",
+    "\"water_high\":%s,\"valve\":%s,\"distance_cm\":%s,\"flow_lpm\":%.2f,"
+    "\"total_liters\":%.2f,\"light\":%d,\"ack\":%lu}",
     NODE_ID, (unsigned long)seq, activeMode ? "active" : "wake",
     raining ? "true" : "false", rainRaw,
-    distStr, flowRate, totalLiters);
+    waterHigh ? "true" : "false", valveOpen ? "true" : "false",
+    distStr, flowRate, totalLiters, lightRaw, (unsigned long)lastCmdId);
 
     if (len < 0 || len >= (int)sizeof(payload)) {
       Serial.println("Payload too long, truncated");
@@ -159,14 +235,20 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
 
     Serial.println(payload);
     flushBacklog();
-    if (backlogCount > 0 || !sendWithRetry(payload, len)) queueMessage(payload);
+    bool sent = (backlogCount == 0) && sendWithRetry(payload, len);
+    if (!sent) queueMessage(payload);
+    else listenWindow(300); // CAM reply
 
-    return raining;
+    return raining || waterHigh || valveOpen;
 }
 
 void goToSleep() {
 
   if(TEST_MODE) return;
+
+  setValve(false); // close valve before sleep
+  gpio_hold_en((gpio_num_t)valvePin);
+  gpio_deep_sleep_hold_en();
 
   // last ESP_NOW packet sent
   unsigned long t = millis();
@@ -204,6 +286,11 @@ void setup() {
   pinMode(flowSensorPin, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(flowSensorPin), countPulse, RISING);
 
+  // valve
+  gpio_hold_dis((gpio_num_t)valvePin);
+  digitalWrite(valvePin, LOW);
+  pinMode(valvePin, OUTPUT);
+
   // WiFi -> setup again on every wake
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
@@ -219,6 +306,7 @@ void setup() {
     goToSleep();
   }
   esp_now_register_send_cb(onSent);
+  esp_now_register_recv_cb(onReceive);
 
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, GATEWAY_MAC, 6);
@@ -239,10 +327,14 @@ void setup() {
 
 
 void loop() {
+  // Serial.printf("DO=%d  AO=%d\n", digitalRead(rainDigitalPin), analogRead(rainAnalogPin));
+  // delay(500);
+
   unsigned long now = millis();
   unsigned long elapsed = now - lastSend;
   
-  // if(valveOpen && millis() - valveOpenedAt >= valveDuration) setValve(false);
+  handleCommand();
+  if(valveOpen && millis()-valveOpenedAt >= valveDuration) setValve(false);
 
   if(elapsed < ACTIVE_INTERVAL) return;
   lastSend = now;

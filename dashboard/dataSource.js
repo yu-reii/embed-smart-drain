@@ -15,7 +15,7 @@ const SECRET    = CFG.secret || "";    // the dashboard device's Secret -> MQTT 
 const TOPICS = {
   node:        "@msg/raw/N1",            // confirmed from the NETPIE device page
   gatewayData: "@msg/gw/status",         // Gateway relay: {"data":{"flow","rain","total_l","seq","rssi","pdr"}}
-  trash:       "@msg/TODO-ai-trash",     // trash_detected, trash_confidence, image_url
+  trash:       "@msg/gw/image",          // {"ts","ai_label":"clear","clog":0.02,"jpg":"<base64>",...}
   gatewayCmd:  "@msg/gw/cmd",            // confirmed by the Gateway friend. Payloads: see buildCommand()
   gatewayEvent:"@msg/gw/event",          // {"type":"cmd_done","cmd_id":..,"valve":..,"pump":..}
 };
@@ -123,7 +123,7 @@ function startDataSource(onData, onOnline) {
       }
     } else if (topic === TOPICS.trash) {
       lastSeen.trash = Date.now();
-      onData(pick(d, ["trash_detected", "trash_confidence", "image_url"]));
+      onData(mapTrash(d));
     } else if (!reportedUnknown.has(topic)) {
       reportedUnknown.add(topic);
       console.info("[NETPIE] Message on a topic not in TOPICS:", topic, d);
@@ -175,6 +175,26 @@ function mapGateway(d) {
   if ("flow" in src) out.flow_lpm = src.flow;
   if ("rain" in src) out.raining = Boolean(src.rain); // 1/0 -> true/false
   if ("total_l" in src) out.total_volume_l = src.total_l;
+  return out;
+}
+
+// @msg/gw/image -> dashboard fields.
+// {"node_id":"N1","ts":1765040000000,"state":"WATCH","ai_label":"clear","clog":0.02,"jpg":"/9j/4AAQ..."}
+// ai_label "clear" = no trash; any other label = trash. clog = AI confidence (0..1).
+// The photo arrives inside the message as base64 JPEG, so it becomes a data: URL.
+function mapTrash(d) {
+  const out = {};
+  if ("trash_detected" in d) out.trash_detected = Boolean(d.trash_detected);
+  else if ("ai_label" in d) out.trash_detected = String(d.ai_label).toLowerCase() !== "clear";
+  if ("ai_label" in d) out.ai_label = String(d.ai_label);
+  if ("clog" in d) out.trash_confidence = Number(d.clog);
+  else if ("trash_confidence" in d) out.trash_confidence = Number(d.trash_confidence);
+  if (typeof d.jpg === "string" && /^[A-Za-z0-9+/=\s]+$/.test(d.jpg)) {
+    out.image_url = "data:image/jpeg;base64," + d.jpg.replace(/\s/g, "");
+  } else if (typeof d.image_url === "string") {
+    out.image_url = d.image_url;
+  }
+  if ("ts" in d) out.image_ts = Number(d.ts);
   return out;
 }
 

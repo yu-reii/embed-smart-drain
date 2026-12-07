@@ -7,7 +7,7 @@
 
 uint8_t GATEWAY_MAC[] = {0x20, 0x50, 0x0D, 0x8D, 0x1D, 0x08}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
 
-const bool TEST_MODE = true; // test without going to sleep
+const bool TEST_MODE = false; // test without going to sleep
 const uint8_t ESPNOW_CHANNEL = 6;
 
 const char* NODE_ID = "N1";
@@ -23,14 +23,14 @@ const int ldrPin = 35;
 const int pumpPin = 16;
 
 // valve + pump
-const float WATER_HIGH_CM = 14.0;
-const float WATER_HIGH_CLEAR_CM = 15.5;
+const float WATER_HIGH_CM = 8.0;
+const float WATER_HIGH_CLEAR_CM = 9.0;
 const uint16_t VALVE_MAX_S = 60;
 
 const unsigned long VALVE_HOLD_MS = 20000;
 const uint16_t PUMP_MAX_S = 120;
-const unsigned long PUMP_CHECK_MS = 5000; // flow check window
-const unsigned long PUMP_MIN_PULSES = 5;
+const unsigned long PUMP_CHECK_MS = 8500; // flow check window
+const unsigned long PUMP_MIN_PULSES = 2; // set really really low because the system uses the wrong type of solenoid valve (not enough water pressure)
 
 // thresholds
 const int rainThreshold = 2500; // below this = raining
@@ -244,7 +244,8 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
   float dist = getDistanceCm();
 
   // light sensor
-  int lightRaw = readLight();
+  // int lightRaw = readLight();
+  bool isBright = (digitalRead(ldrPin) == LOW);
 
   if(dist>0) {
     if(dist <= WATER_HIGH_CM) waterHigh = true;
@@ -267,7 +268,7 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
     NODE_ID, (unsigned long)seq, activeMode ? "active" : "wake",
     raining ? "true" : "false", rainRaw,
     waterHigh ? "true" : "false", valveOpen ? "true" : "false", pumpFault ? 2 : (pumpOn ? 1:0),
-    distStr, flowRate, totalLiters, lightRaw, (unsigned long)lastCmdId);
+    distStr, flowRate, totalLiters, isBright, (unsigned long)lastCmdId);
 
     if (len < 0 || len >= (int)sizeof(payload)) {
       Serial.println("Payload too long, truncated");
@@ -325,6 +326,9 @@ void setup() {
 
   //rain sensor
   pinMode(rainDigitalPin, INPUT);
+
+  // ldr
+  pinMode(ldrPin, INPUT);
 
   // YF-S201 flow
   pinMode(flowSensorPin, INPUT_PULLUP);

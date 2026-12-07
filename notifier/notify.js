@@ -225,7 +225,8 @@ function handleMessage(topic, buf) {
     // inside the message, so it can't be attached until it is uploaded somewhere.
     if (typeof d.image_url === "string") data.image_url = d.image_url;
   }
-  checkAndNotify();
+  // Handle a failure here so one bad send can never become an unhandled rejection.
+  checkAndNotify().catch((e) => console.error("[ALERT] Failed:", e.message));
 }
 
 /* ---------- NETPIE ---------- */
@@ -271,9 +272,14 @@ if (require.main === module) {
   if (process.argv.includes("--test")) {
     // exitCode instead of process.exit(): exiting right after fetch() crashes Node on
     // Windows ("Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)").
-    sendLine([{ type: "text", text: "✅ ทดสอบบอทแจ้งเตือน Drainage Monitor" }]).then((ok) => {
-      process.exitCode = ok ? 0 : 1;
-    });
+    sendLine([{ type: "text", text: "✅ ทดสอบบอทแจ้งเตือน Drainage Monitor" }])
+      .then((ok) => {
+        process.exitCode = ok ? 0 : 1;
+      })
+      .catch((e) => {
+        console.error("[LINE] Test failed:", e.message);
+        process.exitCode = 1;
+      });
   } else {
     console.log(`Alerts on: ${ALERT_STATES.join(", ")} | cooldown ${COOLDOWN_MS / 60000} min | ${DRY_RUN ? "DRY RUN" : "LIVE"}`);
     start();

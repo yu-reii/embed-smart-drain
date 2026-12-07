@@ -8,10 +8,14 @@
 
 require("dotenv").config();
 const mqtt = require("mqtt");
+const fs = require("fs");
+const path = require("path");
 
 /* ---------- Settings ---------- */
 const env = process.env;
-const NETPIE_URL = env.NETPIE_URL || "mqtt://mqtt.netpie.io:1883";
+// MQTT over TLS: secure WebSocket, the same URL the dashboard uses (proven to work).
+// The certificate is checked by default. Alternative: mqtts://mqtt.netpie.io:1884
+const NETPIE_URL = env.NETPIE_URL || "wss://mqtt.netpie.io:8084/mqtt";
 const LINE_TOKEN = env.LINE_CHANNEL_ACCESS_TOKEN || "";
 const LINE_TO = env.LINE_TO || ""; // empty = broadcast to everyone who added the OA as a friend
 const DRY_RUN = env.DRY_RUN === "true"; // true = print alerts instead of sending (saves your quota)
@@ -29,7 +33,7 @@ const COOLDOWN_MS = Number(env.COOLDOWN_MIN || 10) * 60 * 1000; // at most 1 ale
 
 const TOPICS = {
   node: "@msg/raw/N1",
-  trash: env.TRASH_TOPIC || "@msg/TODO-ai-trash", // fill in when the AI side is ready
+  trash: env.TRASH_TOPIC && !env.TRASH_TOPIC.includes("TODO") ? env.TRASH_TOPIC : "@msg/gw/image",
 };
 
 const STATE_TEXT = {
@@ -38,6 +42,52 @@ const STATE_TEXT = {
   rising: "🟡 น้ำสูงขึ้น (Rising)",
   critical: "🔴 วิกฤต (Critical)",
 };
+
+/* ---------- History (for the test document) ----------
+   Every Node reading -> data/history-YYYY-MM-DD.csv (opens in Excel)
+   Every camera photo -> data/photos/<time>_<ai_label>.jpg + a row in the CSV */
+const SAVE_HISTORY = env.SAVE_HISTORY !== "false";
+const SAVE_PHOTOS = env.SAVE_PHOTOS !== "false";
+const DATA_DIR = path.join(__dirname, "data");
+const CSV_HEADER =
+  "time,source,distance_cm,water_pct,state,rain,flow_lpm,total_liters,valve,pump,mode,ai_label,clog,photo_file\n";
+
+function csvCell(v) {
+  if (v === undefined || v === null) return "";
+  const s = String(v);
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+function bangkokStamp() {
+  // "2026-12-07 03:05:12" in Bangkok time
+  return new Date().toLocaleString("sv-SE", { timeZone: "Asia/Bangkok" });
+}
+function appendHistory(row) {
+  if (!SAVE_HISTORY) return;
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const file = path.join(DATA_DIR, `history-${bangkokStamp().slice(0, 10)}.csv`);
+    // "﻿" lets Excel read the file as UTF-8 (Thai text, °, etc.)
+    if (!fs.existsSync(file)) fs.writeFileSync(file, "﻿" + CSV_HEADER);
+    fs.appendFileSync(file, row.map(csvCell).join(",") + "\n");
+  } catch (e) {
+    console.error("[HISTORY] Could not write:", e.message);
+  }
+}
+function savePhoto(jpgBase64, label) {
+  if (!SAVE_PHOTOS || typeof jpgBase64 !== "string" || !/^[A-Za-z0-9+/=\s]+$/.test(jpgBase64)) return "";
+  try {
+    const dir = path.join(DATA_DIR, "photos");
+    fs.mkdirSync(dir, { recursive: true });
+    const safeLabel = String(label || "unknown").replace(/[^A-Za-z0-9_-]/g, "");
+    const ms = String(Date.now() % 1000).padStart(3, "0"); // two photos in one second don't clash
+    const name = `${bangkokStamp().replace(/[: ]/g, "-")}-${ms}_${safeLabel}.jpg`;
+    fs.writeFileSync(path.join(dir, name), Buffer.from(jpgBase64, "base64"));
+    return `photos/${name}`;
+  } catch (e) {
+    console.error("[HISTORY] Could not save photo:", e.message);
+    return "";
+  }
+}
 
 /* ---------- State ---------- */
 const data = { distance_cm: -1, trash_detected: false, image_url: "" };
@@ -91,7 +141,8 @@ function buildAlert(state, pct) {
   let text =
     `${STATE_TEXT[state] || state}\n` +
     `ระดับน้ำ ${Math.round(pct)}% (ห่างจากเซนเซอร์ ${Math.round(data.distance_cm)} cm)\n` +
-    `ขยะ: ${data.trash_detected ? "พบขยะที่ตะแกรง" : "ไม่พบ"}\n` +
+    `ขยะ: ${data.trash_detected ? "พบขยะที่ตะแกรง" : "ไม่พบ"}` +
+    (data.ai_label ? ` (AI: ${data.ai_label} ${Math.round((data.clog || 0) * 100)}%)` : "") + "\n" +
     `เวลา: ${time}`;
   if (DASHBOARD_URL) text += `\nดูเพิ่ม: ${DASHBOARD_URL}`;
   const messages = [{ type: "text", text }];
@@ -133,6 +184,50 @@ async function checkAndNotify() {
   }
 }
 
+/* ---------- One incoming MQTT message ---------- */
+function handleMessage(topic, buf) {
+  let d;
+  try { d = JSON.parse(buf.toString()); } catch { return; }
+  const t = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok" });
+  if (topic === TOPICS.node) {
+    console.log(`[MSG ${t}] ${topic} distance_cm=${d.distance_cm} mode=${d.mode}` +
+      (d.distance_cm === null ? "  (no echo: sensor error, ignored)" : ""));
+  } else {
+    // don't print the photo itself (thousands of characters)
+    const { jpg, ...rest } = d;
+    console.log(`[MSG ${t}] ${topic}`, JSON.stringify(rest) + (jpg ? " (+photo)" : ""));
+  }
+  if (topic === TOPICS.node) {
+    const pct = waterLevelPct(d.distance_cm === null ? -1 : d.distance_cm);
+    appendHistory([
+      bangkokStamp(), "node", d.distance_cm,
+      pct === null ? "" : Math.round(pct),
+      getState(pct, data.trash_detected),
+      d.rain, d.flow_lpm, d.total_liters, d.valve, d.pump, d.mode,
+      data.ai_label, data.clog, "",
+    ]);
+  } else if (topic === TOPICS.trash) {
+    const photo = savePhoto(d.jpg, d.ai_label);
+    appendHistory([
+      bangkokStamp(), "camera", "", "", "", "", "", "", "", "", d.state,
+      d.ai_label, d.clog, photo,
+    ]);
+  }
+  if (topic === TOPICS.node && "distance_cm" in d) {
+    data.distance_cm = d.distance_cm === null ? -1 : d.distance_cm;
+  } else if (topic === TOPICS.trash) {
+    // @msg/gw/image: {"ai_label":"clear","clog":0.02,"jpg":"<base64>",...}
+    if ("trash_detected" in d) data.trash_detected = Boolean(d.trash_detected);
+    else if ("ai_label" in d) data.trash_detected = String(d.ai_label).toLowerCase() !== "clear";
+    if ("ai_label" in d) data.ai_label = String(d.ai_label);
+    if ("clog" in d) data.clog = Number(d.clog);
+    // LINE only shows images from a public https link. The photo here is base64
+    // inside the message, so it can't be attached until it is uploaded somewhere.
+    if (typeof d.image_url === "string") data.image_url = d.image_url;
+  }
+  checkAndNotify();
+}
+
 /* ---------- NETPIE ---------- */
 function start() {
   const { NETPIE_CLIENT_ID, NETPIE_TOKEN, NETPIE_SECRET } = env;
@@ -159,31 +254,16 @@ function start() {
   });
   client.on("close", () => console.log("[NETPIE] Disconnected"));
   client.on("error", (err) => {
-    console.error("[NETPIE] Error:", err.message);
+    // Some network errors have an empty message (AggregateError): show the real causes.
+    const detail = err.message || (err.errors || []).map((e) => e.code || e.message).join(", ") || err.code || String(err);
+    console.error("[NETPIE] Error:", detail);
     if ([4, 5, 134, 135].includes(err.code)) {
       console.error("[NETPIE] Wrong Client ID / Token / Secret. Stopping.");
       process.exit(1);
     }
   });
 
-  client.on("message", (topic, buf) => {
-    let d;
-    try { d = JSON.parse(buf.toString()); } catch { return; }
-    const t = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok" });
-    if (topic === TOPICS.node) {
-      console.log(`[MSG ${t}] ${topic} distance_cm=${d.distance_cm} mode=${d.mode}` +
-        (d.distance_cm === null ? "  (no echo: sensor error, ignored)" : ""));
-    } else {
-      console.log(`[MSG ${t}] ${topic}`, JSON.stringify(d));
-    }
-    if (topic === TOPICS.node && "distance_cm" in d) {
-      data.distance_cm = d.distance_cm === null ? -1 : d.distance_cm;
-    } else if (topic === TOPICS.trash) {
-      if ("trash_detected" in d) data.trash_detected = Boolean(d.trash_detected);
-      if ("image_url" in d) data.image_url = d.image_url || "";
-    }
-    checkAndNotify();
-  });
+  client.on("message", handleMessage);
 }
 
 /* ---------- Main ---------- */
@@ -200,4 +280,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { waterLevelPct, getState, buildAlert, checkAndNotify, data };
+module.exports = { waterLevelPct, getState, buildAlert, checkAndNotify, handleMessage, data };

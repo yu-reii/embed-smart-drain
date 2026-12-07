@@ -43,6 +43,17 @@ const STATE_TEXT = {
   critical: "🔴 วิกฤต (Critical)",
 };
 
+/* ---------- Safe logging ----------
+   Text from outside (MQTT messages, LINE's replies, error messages) is cleaned
+   before printing: line breaks and control characters are replaced, so nobody can
+   fake extra log lines (log injection, CWE-117). Long text is shortened. */
+function clean(v, max = 300) {
+  const s = typeof v === "string" ? v : JSON.stringify(v) ?? String(v);
+  // eslint-disable-next-line no-control-regex
+  const flat = s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ");
+  return flat.length > max ? flat.slice(0, max) + "…" : flat;
+}
+
 /* ---------- History (for the test document) ----------
    Every Node reading -> data/history-YYYY-MM-DD.csv (opens in Excel)
    Every camera photo -> data/photos/<time>_<ai_label>.jpg + a row in the CSV */
@@ -70,7 +81,7 @@ function appendHistory(row) {
     if (!fs.existsSync(file)) fs.writeFileSync(file, "﻿" + CSV_HEADER);
     fs.appendFileSync(file, row.map(csvCell).join(",") + "\n");
   } catch (e) {
-    console.error("[HISTORY] Could not write:", e.message);
+    console.error("[HISTORY] Could not write:", clean(e.message));
   }
 }
 function savePhoto(jpgBase64, label) {
@@ -84,7 +95,7 @@ function savePhoto(jpgBase64, label) {
     fs.writeFileSync(path.join(dir, name), Buffer.from(jpgBase64, "base64"));
     return `photos/${name}`;
   } catch (e) {
-    console.error("[HISTORY] Could not save photo:", e.message);
+    console.error("[HISTORY] Could not save photo:", clean(e.message));
     return "";
   }
 }
@@ -125,13 +136,13 @@ async function sendLine(messages) {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      console.error(`[LINE] Error ${res.status}:`, await res.text());
+      console.error(`[LINE] Error ${res.status}:`, clean(await res.text()));
       return false;
     }
     console.log("[LINE] Sent");
     return true;
   } catch (e) {
-    console.error("[LINE] Network error:", e.message);
+    console.error("[LINE] Network error:", clean(e.message));
     return false;
   }
 }
@@ -190,12 +201,12 @@ function handleMessage(topic, buf) {
   try { d = JSON.parse(buf.toString()); } catch { return; }
   const t = new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Bangkok" });
   if (topic === TOPICS.node) {
-    console.log(`[MSG ${t}] ${topic} distance_cm=${d.distance_cm} mode=${d.mode}` +
+    console.log(`[MSG ${t}] ${clean(topic)} distance_cm=${clean(d.distance_cm)} mode=${clean(d.mode)}` +
       (d.distance_cm === null ? "  (no echo: sensor error, ignored)" : ""));
   } else {
     // don't print the photo itself (thousands of characters)
     const { jpg, ...rest } = d;
-    console.log(`[MSG ${t}] ${topic}`, JSON.stringify(rest) + (jpg ? " (+photo)" : ""));
+    console.log(`[MSG ${t}] ${clean(topic)}`, clean(rest) + (jpg ? " (+photo)" : ""));
   }
   if (topic === TOPICS.node) {
     const pct = waterLevelPct(d.distance_cm === null ? -1 : d.distance_cm);
@@ -226,7 +237,7 @@ function handleMessage(topic, buf) {
     if (typeof d.image_url === "string") data.image_url = d.image_url;
   }
   // Handle a failure here so one bad send can never become an unhandled rejection.
-  checkAndNotify().catch((e) => console.error("[ALERT] Failed:", e.message));
+  checkAndNotify().catch((e) => console.error("[ALERT] Failed:", clean(e.message)));
 }
 
 /* ---------- NETPIE ---------- */
@@ -247,9 +258,9 @@ function start() {
   client.on("connect", () => {
     console.log("[NETPIE] Connected. Waiting for " + TOPICS.node + " (the Node can sleep up to 5 min)...");
     client.subscribe([TOPICS.node, TOPICS.trash], (err, granted) => {
-      if (err) console.error("[NETPIE] Subscribe error:", err.message);
+      if (err) console.error("[NETPIE] Subscribe error:", clean(err.message));
       (granted || []).forEach((g) => {
-        if (g.qos === 128) console.error("[NETPIE] Subscribe refused for", g.topic);
+        if (g.qos === 128) console.error("[NETPIE] Subscribe refused for", clean(g.topic));
       });
     });
   });
@@ -257,7 +268,7 @@ function start() {
   client.on("error", (err) => {
     // Some network errors have an empty message (AggregateError): show the real causes.
     const detail = err.message || (err.errors || []).map((e) => e.code || e.message).join(", ") || err.code || String(err);
-    console.error("[NETPIE] Error:", detail);
+    console.error("[NETPIE] Error:", clean(detail));
     if ([4, 5, 134, 135].includes(err.code)) {
       console.error("[NETPIE] Wrong Client ID / Token / Secret. Stopping.");
       process.exit(1);
@@ -277,7 +288,7 @@ if (require.main === module) {
         process.exitCode = ok ? 0 : 1;
       })
       .catch((e) => {
-        console.error("[LINE] Test failed:", e.message);
+        console.error("[LINE] Test failed:", clean(e.message));
         process.exitCode = 1;
       });
   } else {
@@ -286,4 +297,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { waterLevelPct, getState, buildAlert, checkAndNotify, handleMessage, data };
+module.exports = { clean, waterLevelPct, getState, buildAlert, checkAndNotify, handleMessage, data };

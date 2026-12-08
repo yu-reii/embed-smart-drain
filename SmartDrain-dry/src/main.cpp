@@ -7,8 +7,8 @@
 
 uint8_t GATEWAY_MAC[] = {0x20, 0x50, 0x0D, 0x8D, 0x1D, 0x08}; // DONT FORGET TO CHANGE THE ADDRESS !!!!! im crine
 
-const bool TEST_MODE = false; // test without going to sleep
-const uint8_t ESPNOW_CHANNEL = 6;
+const bool TEST_MODE = true; // test without going to sleep
+const uint8_t ESPNOW_CHANNEL = 1;
 
 const char* NODE_ID = "N1";
 
@@ -23,8 +23,8 @@ const int ldrPin = 35;
 const int pumpPin = 16;
 
 // valve + pump
-const float WATER_HIGH_CM = 8.0;
-const float WATER_HIGH_CLEAR_CM = 9.0;
+const float WATER_HIGH_CM = 9.0;
+const float WATER_HIGH_CLEAR_CM = 11.0;
 const uint16_t VALVE_MAX_S = 60;
 
 const unsigned long VALVE_HOLD_MS = 20000;
@@ -48,6 +48,7 @@ RTC_DATA_ATTR float totalLiters = 0.0;
 RTC_DATA_ATTR uint32_t seq = 0;
 RTC_DATA_ATTR char backlog[BACKLOG_MAX][250];
 RTC_DATA_ATTR uint8_t backlogCount = 0;
+RTC_DATA_ATTR uint8_t noEchoCount = 0;
 
 RTC_DATA_ATTR bool waterHigh = false;
 RTC_DATA_ATTR uint32_t lastCmdId = 0;
@@ -67,6 +68,15 @@ volatile unsigned long totalPulses = 0;
 volatile bool cmdReady = false;
 char cmdBuff[128];
 
+// latency
+unsigned long lastSendUs = 0;
+uint32_t lastSentSeq = 0;
+volatile unsigned long rxUs = 0;
+
+// globals
+uint32_t tReadUs = 0, tSendUs = 0, latSeq = 0;
+volatile uint32_t tAckUs = 0;
+
 
 // flow sensor + state
 volatile unsigned int pulseCount = 0;  // L/min
@@ -74,6 +84,22 @@ volatile bool sendDone = false;
 volatile bool sendOk = false;
 unsigned long lastSend = 0;
 unsigned long lastActiveSeen = 0;
+volatile uint32_t appAckSeq = 0;
+
+const char* resetReasonText(esp_reset_reason_t r) {
+  switch (r) {
+    case ESP_RST_POWERON:   return "power-on";
+    case ESP_RST_EXT:       return "EN pin / external reset";
+    case ESP_RST_SW:        return "software reset";
+    case ESP_RST_PANIC:     return "crash (panic)";
+    case ESP_RST_INT_WDT:   return "interrupt watchdog";
+    case ESP_RST_TASK_WDT:  return "task watchdog";
+    case ESP_RST_WDT:       return "other watchdog";
+    case ESP_RST_DEEPSLEEP: return "wake from deep sleep";
+    case ESP_RST_BROWNOUT:  return "BROWNOUT (supply dipped)";
+    default:                return "unknown";
+  }
+}
 
 
 // Interrupt Service Routine (runs every time YF-S201 sends a pulse)
@@ -112,16 +138,26 @@ void onSent(const wifi_tx_info_t *info, esp_now_send_status_t status) {
   sendOk = (status == ESP_NOW_SEND_SUCCESS);
   Serial.println(status == ESP_NOW_SEND_SUCCESS ? "Delivered" : "Delivery failed");
   sendDone = true;
+  tAckUs = micros();
 }
 
-bool sendWithRetry (const char* msg, size_t len) {
-  for(int attempt = 0; attempt <3; attempt++) {
+static uint32_t seqOf(const char* msg) {
+  const char* s = strstr(msg, "\"seq\":");
+  return s ? strtoul(s + 6, NULL, 10) : 0;
+}
+
+bool sendWithRetry(const char* msg, size_t len) {
+  uint32_t mySeq = seqOf(msg);
+  for (int attempt = 0; attempt < 3; attempt++) {
     sendDone = false;
     sendOk = false;
-    if (esp_now_send(GATEWAY_MAC, (const uint8_t*)msg, len+1) == ESP_OK) {
+    if (esp_now_send(GATEWAY_MAC, (const uint8_t*)msg, len + 1) == ESP_OK) {
       unsigned long t = millis();
-      while (!sendDone && millis() - t < 100) delay(1);
-      if (sendOk) return true;
+      while (millis() - t < 150) {
+        if (appAckSeq == mySeq) return true;     // the CAM answered: it has the message
+        if (sendDone && sendOk) return true;     // radio ACK
+        delay(1);
+      }
     }
     delay(50 * (attempt + 1));
   }
@@ -173,18 +209,33 @@ void setPump(bool on){
   pumpOn = on;
 }
 
+
 void onReceive(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-  Serial.println("RX from CAM"); 
-  if(memcmp(info->src_addr, GATEWAY_MAC, 6) != 0) return;
-  if(len <= 0 || len >= (int)sizeof(cmdBuff) || cmdReady) return;
-  memcpy(cmdBuff, data, len);
-  cmdBuff[len] = '\0';
+  rxUs = micros();
+  if (memcmp(info->src_addr, GATEWAY_MAC, 6) != 0) return;
+  if (len <= 0 || len >= (int)sizeof(cmdBuff)) return;
+  char tmp[128];
+  memcpy(tmp, data, len);
+  tmp[len] = '\0';
+  const char* a = strstr(tmp, "\"ack\":");
+  if (a) appAckSeq = strtoul(a + 6, NULL, 10);
+  if (cmdReady) return;
+  memcpy(cmdBuff, tmp, len + 1);
   cmdReady = true;
 }
 
 void handleCommand() {
   if(!cmdReady) return;
   Serial.printf("Command: %s\n", cmdBuff); 
+  const char* a = strstr(cmdBuff, "\"ack\":");
+  if (a && lastSendUs != 0) {
+    uint32_t ackSeq = strtoul(a + 6, NULL, 10);
+    if (ackSeq == lastSentSeq) {
+    unsigned long rtt = rxUs - lastSendUs;
+      Serial.printf("RTT,%lu,%lu\n", (unsigned long)ackSeq, rtt);   // CSV: seq, microseconds
+      lastSendUs = 0;                                               // count each reply once
+    }
+  }
   uint32_t id = 0;
   int valveSec = -1, pumpSec = -1;
   const char* p = strstr(cmdBuff, "\"cmd_id\":");
@@ -214,6 +265,10 @@ void handleCommand() {
       setPump(true);
     }
   }
+  uint32_t tRelayUs = micros();
+  Serial.printf("[LAT] seq=%lu read->send=%lu us  send->radioAck=%lu us  read->relay=%lu us\n",
+              (unsigned long)latSeq, tSendUs - tReadUs, tAckUs - tSendUs, tRelayUs - tReadUs);
+  latSeq = 0;   // print once per message
   cmdReady = false;
 }
 
@@ -247,10 +302,17 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
   // int lightRaw = readLight();
   bool isBright = (digitalRead(ldrPin) == LOW);
 
-  if(dist>0) {
-    if(dist <= WATER_HIGH_CM) waterHigh = true;
-    else if(dist >= WATER_HIGH_CLEAR_CM) waterHigh = false;
+  if (dist > 0) {
+    noEchoCount = 0;
+    if (dist <= WATER_HIGH_CM) waterHigh = true;
+    else if (dist >= WATER_HIGH_CLEAR_CM) waterHigh = false;
+  } else if (noEchoCount < 255) {
+    noEchoCount++;
   }
+  bool levelKnown = (noEchoCount < 3);     // three misses in a row = we no longer know
+  const char* whStr = levelKnown ? (waterHigh ? "true" : "false") : "null";
+
+  tReadUs = micros();
   
 
   char distStr[12];
@@ -267,7 +329,7 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
     "\"total_liters\":%.2f,\"light\":%d,\"ack\":%lu}",
     NODE_ID, (unsigned long)seq, activeMode ? "active" : "wake",
     raining ? "true" : "false", rainRaw,
-    waterHigh ? "true" : "false", valveOpen ? "true" : "false", pumpFault ? 2 : (pumpOn ? 1:0),
+    whStr, valveOpen ? "true" : "false", pumpFault ? 2 : (pumpOn ? 1:0),
     distStr, flowRate, totalLiters, isBright, (unsigned long)lastCmdId);
 
     if (len < 0 || len >= (int)sizeof(payload)) {
@@ -275,8 +337,13 @@ bool readAndSend(unsigned long elapsed, bool activeMode) {
       len = sizeof(payload) - 1;
     }
 
+    
+
     Serial.println(payload);
     flushBacklog();
+    lastSendUs = micros();
+    lastSentSeq = seq;
+    tSendUs = micros();  latSeq = seq;
     bool sent = (backlogCount == 0) && sendWithRetry(payload, len);
     if (!sent) queueMessage(payload);
     else listenWindow(300); // CAM reply
@@ -310,6 +377,8 @@ void goToSleep() {
 
 void setup() {
   Serial.begin(115200);
+  delay(300);
+  Serial.printf("Reset reason: %s\n", resetReasonText(esp_reset_reason()));
 
   if(backlogCount > BACKLOG_MAX) backlogCount = 0;
 

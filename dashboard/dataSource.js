@@ -6,18 +6,18 @@
 const USE_FAKE_DATA = false;
 
 const CFG = window.NETPIE_CONFIG || {};
-const MQTT_URL  = CFG.url || "";       // verify in step 1, e.g. "wss://mqtt.netpie.io:<port>/<path>"
-const CLIENT_ID = CFG.clientId || "";  // the dashboard device's Client ID
-const TOKEN     = CFG.token || "";     // the dashboard device's Token  -> MQTT username
-const SECRET    = CFG.secret || "";    // the dashboard device's Secret -> MQTT password
+const MQTT_URL = CFG.url || ""; // verify in step 1, e.g. "wss://mqtt.netpie.io:<port>/<path>"
+const CLIENT_ID = CFG.clientId || ""; // the dashboard device's Client ID
+const TOKEN = CFG.token || ""; // the dashboard device's Token  -> MQTT username
+const SECRET = CFG.secret || ""; // the dashboard device's Secret -> MQTT password
 
 // Topic names. Fill in the TODOs when your friend confirms them.
 const TOPICS = {
-  node:        "@msg/raw/N1",            // confirmed from the NETPIE device page
-  gatewayData: "@msg/gw/status",         // Gateway relay: {"data":{"flow","rain","total_l","seq","rssi","pdr"}}
-  trash:       "@msg/gw/image",          // {"ts","ai_label":"clear","clog":0.02,"jpg":"<base64>",...}
-  gatewayCmd:  "@msg/gw/cmd",            // confirmed by the Gateway friend. Payloads: see buildCommand()
-  gatewayEvent:"@msg/gw/event",          // {"type":"cmd_done","cmd_id":..,"valve":..,"pump":..}
+  node: "@msg/raw/N1", // confirmed from the NETPIE device page
+  gatewayData: "@msg/gw/status", // Gateway relay: {"data":{"flow","rain","total_l","seq","rssi","pdr"}}
+  trash: "@msg/gw/image", // {"ts","ai_label":"clear","clog":0.02,"jpg":"<base64>",...}
+  gatewayCmd: "@msg/gw/cmd", // confirmed by the Gateway friend. Payloads: see buildCommand()
+  gatewayEvent: "@msg/gw/event", // {"type":"cmd_done","cmd_id":..,"valve":..,"pump":..}
 };
 
 // How long a dashboard tap keeps the valve open / the pump running (seconds).
@@ -39,6 +39,30 @@ let nodeMayBeAsleep = false;
 // Both carry the Node's sensor data (directly, or relayed by the Gateway).
 const LIVE_SOURCES = ["node", "gatewayData"];
 
+// ---- Latency test: Gateway receives -> dashboard receives ----
+// The Gateway adds gw_ts (its NTP time in ms) to @msg/raw/N1.
+// Type latencyStats() in the Console to see mean / min / max.
+const latencies = [];
+
+function recordLatency(d) {
+  const ts = Number(d.gw_ts);
+  if (!ts) return; // message has no gw_ts, skip it
+  const lat = Date.now() - ts;
+  latencies.push(lat);
+  console.log("latency", d.seq, lat, "ms");
+}
+
+window.latencyStats = function () {
+  if (latencies.length === 0) return console.log("No samples yet");
+  const sum = latencies.reduce((a, b) => a + b, 0);
+  console.log({
+    samples: latencies.length,
+    mean_ms: Math.round(sum / latencies.length),
+    min_ms: Math.min(...latencies),
+    max_ms: Math.max(...latencies),
+  });
+};
+
 let mqttClient = null;
 let connected = false;
 let wasOnline = null;
@@ -50,18 +74,20 @@ function startDataSource(onData, onOnline) {
   onOnlineCb = onOnline;
 
   if (!MQTT_URL || !CLIENT_ID || !TOKEN) {
-    console.error("[NETPIE] Missing url / clientId / token. Create config.js from config.example.js.");
+    console.error(
+      "[NETPIE] Missing url / clientId / token. Create config.js from config.example.js.",
+    );
     updateOnline();
     return;
   }
 
   mqttClient = mqtt.connect(MQTT_URL, {
-    clientId: CLIENT_ID,          // must be the device's Client ID, not a random one
+    clientId: CLIENT_ID, // must be the device's Client ID, not a random one
     username: TOKEN,
     password: SECRET || undefined,
     clean: true,
     keepalive: 30,
-    reconnectPeriod: 5000,        // slow retries: NETPIE can block clients that fail too often
+    reconnectPeriod: 5000, // slow retries: NETPIE can block clients that fail too often
     connectTimeout: 10000,
   });
 
@@ -69,23 +95,35 @@ function startDataSource(onData, onOnline) {
     connected = true;
     console.info("[NETPIE] Connected");
     mqttClient.subscribe(SUBSCRIBE_TO, { qos: 0 }, (err, granted) => {
-      if (err) { console.error("[NETPIE] Subscribe error:", err.message); return; }
+      if (err) {
+        console.error("[NETPIE] Subscribe error:", err.message);
+        return;
+      }
       (granted || []).forEach((g) => {
-        if (g.qos === 128) console.error("[NETPIE] Subscribe refused for", g.topic);
+        if (g.qos === 128)
+          console.error("[NETPIE] Subscribe refused for", g.topic);
       });
     });
     updateOnline();
   });
 
-  mqttClient.on("close", () => { connected = false; updateOnline(); });
-  mqttClient.on("offline", () => { connected = false; updateOnline(); });
+  mqttClient.on("close", () => {
+    connected = false;
+    updateOnline();
+  });
+  mqttClient.on("offline", () => {
+    connected = false;
+    updateOnline();
+  });
 
   mqttClient.on("error", (err) => {
     console.error("[NETPIE] Error:", err.message);
     // 4/5 (MQTT 3.1.1) or 134/135 (MQTT 5) = bad credentials / not authorized.
     // Stop retrying instead of hammering the broker with a wrong Token.
     if ([4, 5, 134, 135].includes(err.code)) {
-      console.error("[NETPIE] Check Client ID / Token / Secret in config.js. Stopped retrying.");
+      console.error(
+        "[NETPIE] Check Client ID / Token / Secret in config.js. Stopped retrying.",
+      );
       mqttClient.end(true);
     }
   });
@@ -94,32 +132,51 @@ function startDataSource(onData, onOnline) {
     if (topic === TOPICS.gatewayCmd) return; // our own commands echo back via @msg/#
 
     let d;
-    try { d = JSON.parse(buf.toString()); } catch (e) {
+    try {
+      d = JSON.parse(buf.toString());
+    } catch (e) {
       console.warn("[NETPIE] Non-JSON message on", topic, buf.toString());
       // Broken event (e.g. long Thai text cut off by the Gateway): still log its type.
-      const m = topic === TOPICS.gatewayEvent && buf.toString().match(/"type":"([^"]+)"/);
+      const m =
+        topic === TOPICS.gatewayEvent &&
+        buf.toString().match(/"type":"([^"]+)"/);
       if (m) onData({ gw_event: { type: m[1], detail: "", at: Date.now() } });
       return;
     }
 
     if (topic === TOPICS.node) {
       lastSeen.node = Date.now();
+      recordLatency(d);
       // Same rule as the Node's readAndSend(): it stays awake only if one of these is true.
-      nodeMayBeAsleep = !(d.rain || d.water_high || d.valve || Number(d.pump) === 1);
+      nodeMayBeAsleep = !(
+        d.rain ||
+        d.water_high ||
+        d.valve ||
+        Number(d.pump) === 1
+      );
       onData(mapNode(d));
     } else if (topic === TOPICS.gatewayData) {
       lastSeen.gatewayData = Date.now();
       onData(mapGateway(d));
     } else if (topic === TOPICS.gatewayEvent) {
       if (d.type === "cmd_done") {
-        console.info("[NETPIE] Node finished command", d.cmd_id, "valve:", d.valve, "pump:", d.pump);
+        console.info(
+          "[NETPIE] Node finished command",
+          d.cmd_id,
+          "valve:",
+          d.valve,
+          "pump:",
+          d.pump,
+        );
         const out = {};
         if ("valve" in d) out.valve = Number(d.valve) ? "open" : "close"; // true/1 -> open
         if ("pump" in d) Object.assign(out, mapPump(d.pump));
         onData(out);
       } else if (d.type) {
         // Other Gateway events, e.g. "flow_check_failed": show them in the Event log.
-        onData({ gw_event: { type: d.type, detail: d.detail || "", at: Date.now() } });
+        onData({
+          gw_event: { type: d.type, detail: d.detail || "", at: Date.now() },
+        });
       }
     } else if (topic === TOPICS.trash) {
       lastSeen.trash = Date.now();
@@ -138,7 +195,8 @@ function startDataSource(onData, onOnline) {
 // Ignored: node_id, seq, mode, rain_raw, ack, water_high (the dashboard computes 50% itself; same threshold).
 function mapNode(d) {
   const out = {};
-  if ("distance_cm" in d) out.distance_cm = d.distance_cm === null ? -1 : d.distance_cm;
+  if ("distance_cm" in d)
+    out.distance_cm = d.distance_cm === null ? -1 : d.distance_cm;
   if ("flow_lpm" in d) out.flow_lpm = d.flow_lpm;
   if ("rain" in d) out.raining = d.rain;
   if ("total_liters" in d) out.total_volume_l = d.total_liters;
@@ -169,7 +227,12 @@ function mapGateway(d) {
   const out = pick(src, ["temp_c", "humidity_pct"]);
   if ("gate" in src) {
     // gate: number (assumed % open, 0 = closed) or already "open"/"close"
-    out.gate = typeof src.gate === "number" ? (src.gate > 0 ? "open" : "close") : src.gate;
+    out.gate =
+      typeof src.gate === "number"
+        ? src.gate > 0
+          ? "open"
+          : "close"
+        : src.gate;
   }
   if ("mode" in src) out.system = src.mode === "auto" ? "auto" : "manual"; // lights up the Auto button
   if ("flow" in src) out.flow_lpm = src.flow;
@@ -185,10 +248,12 @@ function mapGateway(d) {
 function mapTrash(d) {
   const out = {};
   if ("trash_detected" in d) out.trash_detected = Boolean(d.trash_detected);
-  else if ("ai_label" in d) out.trash_detected = String(d.ai_label).toLowerCase() !== "clear";
+  else if ("ai_label" in d)
+    out.trash_detected = String(d.ai_label).toLowerCase() !== "clear";
   if ("ai_label" in d) out.ai_label = String(d.ai_label);
   if ("clog" in d) out.trash_confidence = Number(d.clog);
-  else if ("trash_confidence" in d) out.trash_confidence = Number(d.trash_confidence);
+  else if ("trash_confidence" in d)
+    out.trash_confidence = Number(d.trash_confidence);
   if (typeof d.jpg === "string" && /^[A-Za-z0-9+/=\s]+$/.test(d.jpg)) {
     out.image_url = "data:image/jpeg;base64," + d.jpg.replace(/\s/g, "");
   } else if (typeof d.image_url === "string") {
@@ -202,7 +267,9 @@ function mapTrash(d) {
 // never overwrites a good value in `data` with undefined.
 function pick(obj, keys) {
   const out = {};
-  keys.forEach((k) => { if (k in obj) out[k] = obj[k]; });
+  keys.forEach((k) => {
+    if (k in obj) out[k] = obj[k];
+  });
   return out;
 }
 
@@ -211,8 +278,12 @@ function updateOnline() {
   const age = Date.now() - Math.max(...LIVE_SOURCES.map((s) => lastSeen[s]));
   let state = "offline";
   if (connected && age < OFFLINE_AFTER_MS) state = "live";
-  else if (connected && nodeMayBeAsleep && age < SLEEP_GRACE_MS) state = "sleep";
-  if (state !== wasOnline) { wasOnline = state; onOnlineCb(state); }
+  else if (connected && nodeMayBeAsleep && age < SLEEP_GRACE_MS)
+    state = "sleep";
+  if (state !== wasOnline) {
+    wasOnline = state;
+    onOnlineCb(state);
+  }
 }
 
 function publishCommand(topic, value) {
@@ -232,7 +303,8 @@ function publishCommand(topic, value) {
 // Button (topic, value) -> the JSON the Gateway forwards to the Node.
 // No cmd_id here: the Gateway adds it (its own counter), so the IDs never clash.
 function buildCommand(topic, value) {
-  if (topic === "valve") return { valve_open_s: value === "open" ? VALVE_OPEN_S : 0 };
+  if (topic === "valve")
+    return { valve_open_s: value === "open" ? VALVE_OPEN_S : 0 };
   if (topic === "pump") return { pump_on_s: value === "on" ? PUMP_RUN_S : 0 };
   if (topic === "system" && value === "stop") return { valve: 0, pump: 0 };
   if (topic === "system" && value === "auto") return { mode: "auto" };
